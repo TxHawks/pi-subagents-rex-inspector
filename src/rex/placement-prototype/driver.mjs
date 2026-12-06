@@ -298,7 +298,7 @@ function moveSlotToTab() {
 
 function describe(id) { return [...open.values()].find((e) => e.id === id)?.kind ?? id.slice(6, 14); }
 
-let last = "Press r or c to open an inspector.";
+let last = "Pick a row in the Fleet list and press Enter or Space.";
 
 function request(index, focus) {
 	const key = keyOf(index);
@@ -329,11 +329,9 @@ function request(index, focus) {
 	last = `${how} → Opened ${kindOf(index)} as ${placement} ${opened.id.slice(6, 14)}…\n      ${opened.note}`;
 }
 
-let lastIndex;
-function nextChild() {
-	const free = CHILDREN.find((c) => !open.has(keyOf(c.index)));
-	return (free ?? CHILDREN[0]).index;
-}
+// Fleet-style list: the run, then its children. The cursor picks what to inspect.
+const ROWS = [undefined, ...CHILDREN.map((c) => c.index)];
+let cursor = 0;
 
 function minimizeToggle() {
 	const v = view();
@@ -389,8 +387,15 @@ function render() {
 		lines.push(`  ${B(`[${k.key}]`)} ${k.title.padEnd(26)} ${values}`);
 	}
 	lines.push("");
-	lines.push(`  ${B("r")}/${B("R")} Run inspector   ${B("c")}/${B("C")} next Child inspector   ${B("a")}/${B("A")} same one again`);
-	lines.push(DIM("      lowercase = inspector.open without focus · uppercase = Fleet Enter (focus: true)"));
+	lines.push(`${B("Fleet")}  ${B("↑/↓")} or ${B("j/k")} pick · ${B("Enter")} = Fleet Enter (focus: true) · ${B("Space")} = inspector.open (no focus)`);
+	for (const [i, index] of ROWS.entries()) {
+		const entry = open.get(keyOf(index));
+		const name = index === undefined ? `Run ${RUN8} (${RUN.status.mode})` : `  Child #${index}  ${CHILDREN[index].agent}: ${CHILDREN[index].label}`;
+		const where = entry ? (entry.id === slot ? "bottom pane" : entry.where) : DIM("not open");
+		const row = `${i === cursor ? "›" : " "} ${name.padEnd(52)} ${where}`;
+		lines.push(i === cursor ? INV(row) : row);
+	}
+	lines.push("");
 	lines.push(`  ${B("T")} move the bottom-pane inspector to a new tab (as Rex's Move Pane to New Tab, ctrl+s e)`);
 	lines.push(`  ${B("h")} minimize/restore floating windows   ${B("b")} add/remove a shell beside the parent   ${B("x")} close all   ${B("q")} quit`);
 	lines.push("");
@@ -434,9 +439,10 @@ function handle(key) {
 		const knobKey = KNOBS.find((k) => k.key === key);
 		if (knobKey) cycle(knobKey.id);
 		else if (PRESETS[key]) { const { name, ...values } = PRESETS[key]; Object.assign(knob, values); preset = `${key} ${name}`; }
-		else if (key === "r" || key === "R") { lastIndex = undefined; request(undefined, key === "R"); }
-		else if (key === "c" || key === "C") { lastIndex = nextChild(); request(lastIndex, key === "C"); }
-		else if (key === "a" || key === "A") request(lastIndex, key === "A");
+		else if (key === "up" || key === "k") cursor = (cursor + ROWS.length - 1) % ROWS.length;
+		else if (key === "down" || key === "j") cursor = (cursor + 1) % ROWS.length;
+		else if (key === "\r") request(ROWS[cursor], true);
+		else if (key === " ") request(ROWS[cursor], false);
 		else if (key === "h") minimizeToggle();
 		else if (key === "b") siblingToggle();
 		else if (key === "T") moveSlotToTab();
@@ -453,7 +459,11 @@ process.stdout.write("\x1b[?1049h\x1b[?25l");
 process.on("exit", () => process.stdout.write("\x1b[?25h\x1b[?1049l"));
 process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
-process.stdin.on("data", (data) => { for (const key of data) handle(key); });
+process.stdin.on("data", (data) => {
+	if (data === "\x1b[A" || data === "\x1bOA") handle("up");
+	else if (data === "\x1b[B" || data === "\x1bOB") handle("down");
+	else if (!data.startsWith("\x1b")) for (const key of data) handle(key);
+});
 process.stdout.on("resize", render);
 setInterval(render, 2000).unref?.();
 render();
