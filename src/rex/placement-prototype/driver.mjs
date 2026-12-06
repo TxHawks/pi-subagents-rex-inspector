@@ -64,6 +64,7 @@ const KNOBS = [
 	{ key: "t", id: "tabWhere", title: "Tab: position", values: ["after parent tab", "end"] },
 	{ key: "l", id: "tabLabel", title: "Tab: label", values: ["agent · task", "agent #N · run", "block label"] },
 	{ key: "u", id: "reuse", title: "Re-request, no focus", values: ["leave as is", "raise / restore"] },
+	{ key: "n", id: "onCloseSlot", title: "Closing the bottom one", values: ["pane goes away", "previous one swaps in"] },
 ];
 const knob = Object.fromEntries(KNOBS.map((k) => [k.id, k.values[0]]));
 
@@ -226,6 +227,9 @@ function openTab(v, index, focus) {
 // minimized floating window. Asking for a minimized one again swaps it back.
 
 let slot; // block id of the inspector in the bottom pane
+let history = []; // block ids swapped out of the bottom pane, most recent last
+const displaced = (id) => { history = [...history.filter((h) => h !== id), id]; };
+const shown = (id) => { history = history.filter((h) => h !== id); };
 const PARK = [0.55, 0.5, 0.42, 0.45];
 
 function slotSplit(v, blockId) {
@@ -246,6 +250,7 @@ function openBottom(v, index, focus) {
 	const id = layer.block_ids[0];
 	api("session.swap_blocks", { block_id: id, other_block_id: old });
 	api("session.set_layer_state", { layer_id: layer.layer_id, state: "minimized" });
+	displaced(old);
 	slot = id;
 	if (focus) api("session.focus_block", { block_id: id });
 	return { id, note: `new_layer → swap_blocks with ${describe(old)} → minimized its floating window` };
@@ -265,6 +270,7 @@ function intoBottom(v, entry, focus) {
 	if (slot) {
 		const old = slot;
 		api("session.swap_blocks", { block_id: entry.id, other_block_id: old });
+		displaced(old);
 		did = `swapped it into the bottom pane; ${describe(old)} took its ${entry.where}`;
 	} else {
 		const { ratio } = slotSplit(v);
@@ -272,6 +278,7 @@ function intoBottom(v, entry, focus) {
 		did = "moved it into a new bottom pane";
 	}
 	slot = entry.id;
+	shown(entry.id);
 	if (focus) { api("session.focus_block", { block_id: entry.id }); did += "; focused it"; }
 	return did;
 }
@@ -352,10 +359,36 @@ function siblingToggle() {
 	last = "Added a shell beside the parent (like a tab that already has Pi plus another pane).";
 }
 
+function closeOne(index) {
+	const v = view();
+	prune(v);
+	const entry = open.get(keyOf(index));
+	if (!entry) { last = `inspector.close → ${kindOf(index)} isn't open.`; return; }
+	const where = entry.id === slot ? "bottom pane" : entry.where;
+	let note = "";
+	if (entry.id === slot && knob.onCloseSlot === "previous one swaps in") {
+		const pwin = parentWindow(v).window_id;
+		const previous = [...history].reverse().map((id) => [...open.values()].find((e) => e.id === id))
+			.find((e) => e && e.where.includes("floating") && e.windowId === pwin);
+		if (previous) {
+			api("session.swap_blocks", { block_id: previous.id, other_block_id: entry.id });
+			shown(previous.id);
+			slot = previous.id;
+			note = `; ${previous.kind} swapped back into the bottom pane`;
+		}
+	}
+	try { rex(["block", "close", entry.id, "-s", entry.id]); } catch { /* already gone */ }
+	open.delete(keyOf(index));
+	shown(entry.id);
+	if (slot === entry.id) { slot = undefined; note = "; the bottom pane went away"; }
+	last = `inspector.close → Closed ${entry.kind} (${where})${note}. The run continues.`;
+}
+
 function closeAll() {
 	for (const e of open.values()) { try { rex(["block", "close", e.id, "-s", e.id]); } catch { /* already gone */ } }
 	open.clear();
 	slot = undefined;
+	history = [];
 }
 
 // ---- screen -------------------------------------------------------------
@@ -387,7 +420,7 @@ function render() {
 		lines.push(`  ${B(`[${k.key}]`)} ${k.title.padEnd(26)} ${values}`);
 	}
 	lines.push("");
-	lines.push(`${B("Fleet")}  ${B("↑/↓")} or ${B("j/k")} pick · ${B("Enter")} = Fleet Enter (focus: true) · ${B("Space")} = inspector.open (no focus)`);
+	lines.push(`${B("Fleet")}  ${B("↑/↓")} or ${B("j/k")} pick · ${B("Enter")} = Fleet Enter (focus: true) · ${B("Space")} = inspector.open (no focus) · ${B("x")} close this one`);
 	for (const [i, index] of ROWS.entries()) {
 		const entry = open.get(keyOf(index));
 		const name = index === undefined ? `Run ${RUN8} (${RUN.status.mode})` : `  Child #${index}  ${CHILDREN[index].agent}: ${CHILDREN[index].label}`;
@@ -397,7 +430,7 @@ function render() {
 	}
 	lines.push("");
 	lines.push(`  ${B("T")} move the bottom-pane inspector to a new tab (as Rex's Move Pane to New Tab, ctrl+s e)`);
-	lines.push(`  ${B("h")} minimize/restore floating windows   ${B("b")} add/remove a shell beside the parent   ${B("x")} close all   ${B("q")} quit`);
+	lines.push(`  ${B("h")} minimize/restore floating windows   ${B("b")} add/remove a shell beside the parent   ${B("X")} close all   ${B("q")} quit`);
 	lines.push("");
 	lines.push(`${B("Last")} ${last}`);
 	lines.push("");
@@ -446,7 +479,8 @@ function handle(key) {
 		else if (key === "h") minimizeToggle();
 		else if (key === "b") siblingToggle();
 		else if (key === "T") moveSlotToTab();
-		else if (key === "x") { closeAll(); last = "Closed every inspector."; }
+		else if (key === "x") closeOne(ROWS[cursor]);
+		else if (key === "X") { closeAll(); last = "Closed every inspector."; }
 		else if (key === "q" || key === "\u0003") { closeAll(); if (sibling) siblingToggle(); process.stdout.write("\x1b[?1049l"); process.exit(0); }
 		else return;
 	} catch (error) {
