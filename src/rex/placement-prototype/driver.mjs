@@ -209,17 +209,20 @@ function tabLabel(index) {
 function openTab(v, index, focus) {
 	const label = tabLabel(index);
 	const out = api("session.new_window", { window_label: label, layout: layoutFor(index), focus });
-	let moved = "end";
-	if (knob.tabWhere === "after parent tab") {
-		const after = api("session.view");
-		const order = after.windows.map((w) => w.window_id).filter((id) => id !== out.window_id);
-		const tabs = new Set([...open.values()].filter((e) => e.where === "tab").map((e) => e.windowId));
-		let at = order.indexOf(parentWindow(after).window_id) + 1;
-		while (at < order.length && tabs.has(order[at])) at++;
-		if (at < order.length) { api("session.move_window", { window_id: out.window_id, before_window_id: order[at] }); moved = "after parent tab"; }
-		else moved = "end (already after parent tab)";
-	}
-	return { id: out.block_ids[0], note: `new_window ${JSON.stringify({ window_label: label, focus })}, moved to ${moved}` };
+	return { id: out.block_ids[0], note: `new_window ${JSON.stringify({ window_label: label, focus })}, ${placeTab(out.window_id)}` };
+}
+
+/** Put a new tab right after the parent's tab and any inspector tabs already there. */
+function placeTab(windowId) {
+	if (knob.tabWhere !== "after parent tab") return "left at the end";
+	const v = api("session.view");
+	const order = v.windows.map((w) => w.window_id).filter((id) => id !== windowId);
+	const tabs = new Set([...open.values()].filter((e) => e.where === "tab").map((e) => e.windowId));
+	let at = order.indexOf(parentWindow(v).window_id) + 1;
+	while (at < order.length && tabs.has(order[at])) at++;
+	if (at >= order.length) return "already right after the parent tab";
+	api("session.move_window", { window_id: windowId, before_window_id: order[at] });
+	return "moved right after the parent tab";
 }
 
 // ---- bottom pane, swap ----------------------------------------------------
@@ -284,23 +287,30 @@ function intoBottom(v, entry, focus) {
 }
 
 /** What Rex's "Move Pane to New Tab" does, done through the API. */
-function moveSlotToTab() {
-	if (!slot) { last = "No inspector in the bottom pane."; return; }
-	const id = slot;
-	const entry = [...open.values()].find((e) => e.id === id);
+/** T on a row: open it in a tab, or move it to one from the bottom pane or a floating window. */
+function toTab(index) {
+	const v = view();
+	prune(v);
+	const entry = open.get(keyOf(index));
+	if (!entry) {
+		const opened = openTab(v, index, false);
+		open.set(keyOf(index), { key: keyOf(index), kind: kindOf(index), index, placement: "tab", id: opened.id, where: "tab" });
+		last = `Opened ${kindOf(index)} in a background tab.\n      ${opened.note}`;
+		return;
+	}
+	if (entry.where === "tab") { last = `${entry.kind} is already in a tab. Enter focuses it there.`; return; }
+	const from = entry.id === slot ? "the bottom pane" : `a ${entry.where}`;
+	const id = entry.id;
 	const label = tabLabel(entry.index);
 	const placeholder = api("session.new_window", { window_label: label, focus: false,
 		layout: { block: { flavor: "com.superlogical.terminal.shell", label: "placeholder", options: { shell: "none", command: ["sleep", "30"] } } } });
 	api("session.move_block", { block_id: id, anchor_block_id: placeholder.block_ids[0], direction: "horizontal", side: "after", ratio: 0.5 });
 	rex(["block", "close", placeholder.block_ids[0], "-s", placeholder.block_ids[0]]);
-	if (knob.tabWhere === "after parent tab") {
-		const v = view();
-		const order = v.windows.map((w) => w.window_id).filter((w) => w !== placeholder.window_id);
-		const at = order.indexOf(parentWindow(v).window_id) + 1;
-		if (at < order.length) api("session.move_window", { window_id: placeholder.window_id, before_window_id: order[at] });
-	}
-	slot = undefined;
-	last = `Moved ${entry.kind} from the bottom pane to tab "${label}" (like Rex's Move Pane to New Tab, ctrl+s e). The bottom pane is gone; the next inspector opens a new one.`;
+	const placed = placeTab(placeholder.window_id);
+	shown(id);
+	const wasSlot = slot === id;
+	if (wasSlot) slot = undefined;
+	last = `Moved ${entry.kind} from ${from} to tab "${label}", ${placed} (like Rex's Move Pane to New Tab, ctrl+s e).${wasSlot ? " The bottom pane is gone; the next inspector opens a new one." : ""}`;
 }
 
 function describe(id) { return [...open.values()].find((e) => e.id === id)?.kind ?? id.slice(6, 14); }
@@ -429,7 +439,7 @@ function render() {
 		lines.push(i === cursor ? INV(row) : row);
 	}
 	lines.push("");
-	lines.push(`  ${B("T")} move the bottom-pane inspector to a new tab (as Rex's Move Pane to New Tab, ctrl+s e)`);
+	lines.push(`  ${B("T")} this row in a tab: opens it there in the background, or moves it from the bottom pane or a floating window`);
 	lines.push(`  ${B("h")} minimize/restore floating windows   ${B("b")} add/remove a shell beside the parent   ${B("X")} close all   ${B("q")} quit`);
 	lines.push("");
 	lines.push(`${B("Last")} ${last}`);
@@ -478,7 +488,7 @@ function handle(key) {
 		else if (key === " ") request(ROWS[cursor], false);
 		else if (key === "h") minimizeToggle();
 		else if (key === "b") siblingToggle();
-		else if (key === "T") moveSlotToTab();
+		else if (key === "T") toTab(ROWS[cursor]);
 		else if (key === "x") closeOne(ROWS[cursor]);
 		else if (key === "X") { closeAll(); last = "Closed every inspector."; }
 		else if (key === "q" || key === "\u0003") { closeAll(); if (sibling) siblingToggle(); process.stdout.write("\x1b[?1049l"); process.exit(0); }
