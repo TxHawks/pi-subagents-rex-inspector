@@ -33,7 +33,8 @@
   },
   "scripts": {
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prototype:placement": "node src/rex/placement-prototype/driver.mjs"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
