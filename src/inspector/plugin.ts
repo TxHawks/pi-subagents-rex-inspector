@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import type { Clock } from "../clock.ts";
 import { createKeyedQueue } from "../keyed-queue.ts";
 import { createRexClient, type RexAddress, type RexClient, RexError, type Runner } from "../rex/client.ts";
@@ -7,7 +8,7 @@ import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, read
 import { type BottomPaneSpot, closeInspectorBlock, openInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
 import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, withoutBlock, writeParentState } from "./parent-state.ts";
 import type { InspectorSettings } from "./settings.ts";
-import type { InspectorContext, InspectorLaunch, InspectorPlugin, InspectorResult } from "./types.ts";
+import type { InspectorContext, InspectorLaunch, InspectorParams, InspectorPlugin, InspectorResult } from "./types.ts";
 
 export interface InspectorDeps {
 	runner: Runner;
@@ -43,6 +44,17 @@ function inspectorName(entry: StateEntry): string {
 		: `Child inspector ${binding.runId} child ${binding.childIndex}`;
 }
 
+/** One queue per target: its run directory's realpath and child index. */
+function targetKey(target: Target): string {
+	let asyncDir = target.asyncDir;
+	try {
+		asyncDir = realpathSync(asyncDir);
+	} catch {
+		// A missing run directory still has one queue, by its path as given.
+	}
+	return `${asyncDir}#${target.index ?? "run"}`;
+}
+
 const blockLabel = (target: Target) =>
 	`pi-inspector-${target.runId}${target.index === undefined ? "" : `-child-${target.index}`}`;
 
@@ -73,6 +85,7 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 	};
 	/** A new Bottom pane's split ratio, from the current settings: the Parent Pi's share. */
 	const bottomPaneRatio = () => (100 - deps.settings().bottomPanePercent) / 100;
+	const targetQueue = createKeyedQueue();
 	const parentQueue = createKeyedQueue();
 	const parentStatePath = (parentBlockId: string) => stateFilePath(deps.stateRoot, parentBlockId);
 
@@ -132,73 +145,100 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		return bottom?.blockId === binding.blockId ? "in the Bottom pane" : "in the Parent Pi's tab";
 	};
 
+	/** Opens or reuses the target's inspector. Callers hold the target's queue. */
+	const openInspector = async (ctx: InspectorContext, launch: InspectorLaunch, params: InspectorParams): Promise<InspectorResult> => {
+		const { target } = ctx;
+		const focus = params.focus === true;
+		try {
+			const rex = rexFor(ctx);
+			const probe = await rex.whoami().catch((error: unknown) => {
+				throw new RexError("REX_UNAVAILABLE", error instanceof Error ? error.message : String(error));
+			});
+			const parent = ctx.env.REX_BLOCK;
+			if (!parent) throw new RexError("REX_UNAVAILABLE", "REX_BLOCK is not set, so this Pi is not in a Rex pane");
+			const path = bindingPath(target.asyncDir, target.index);
+			const requestedAt = now();
+
+			const existing = readBinding(target);
+			if (existing) {
+				if (await isAlive(rex, existing)) {
+					const address = { server: existing.server, session: existing.blockId };
+					const swapped = existing.parentBlockId !== parent ? undefined : await changeParentState(parent, rex, address, async (state, spot) => {
+						const waiting = state.waiting.find((entry) => entry.blockId === existing.blockId);
+						return waiting && swapBackIntoBottomPane(spot, state, waiting, bottomPaneRatio());
+					});
+					if (focus) await rex.focusBlock(address, existing.blockId);
+					writeBinding(path, { ...existing, lastRequestedAt: requestedAt, ...(focus ? { lastFocusedAt: requestedAt } : {}) });
+					const focused = focus ? "; focused it" : "";
+					if (swapped) {
+						return result(`Rex inspector ${existing.blockId} for ${targetName(target)} was waiting; swapped it back into the Bottom pane${focused}.`
+							+ (swapped.nowWaiting ? ` ${inspectorName(swapped.nowWaiting)} is now waiting.` : ""));
+					}
+					const where = await describeWhere(rex, existing);
+					return result(`Rex inspector ${existing.blockId} for ${targetName(target)} is already open, ${where}${focused}.`);
+				}
+				forget(existing, path);
+			}
+
+			const address = { session: parent };
+			const { blockId, nowWaiting } = await changeParentState(parent, rex, address, async (state, spot) => {
+				const placed = await openInBottomPane(spot, state, { binding: path, layout: inspectorLayout(ctx, launch), ratio: bottomPaneRatio(), focus });
+				writeBinding(path, {
+					schemaVersion: 1,
+					kind: "rex-inspector",
+					runId: target.runId,
+					asyncDir: target.asyncDir,
+					...(target.index === undefined ? {} : { childIndex: target.index }),
+					...(launch.mission ? { missionId: launch.mission.id, missionPath: launch.mission.path } : {}),
+					command: launch.displayCommand,
+					blockId: placed.blockId,
+					parentBlockId: parent,
+					server: probe.server,
+					rexVersion: probe.rexVersion,
+					openedAt: requestedAt,
+					...(focus ? { lastFocusedAt: requestedAt } : {}),
+					lastRequestedAt: requestedAt,
+				});
+				return placed;
+			});
+			return result(`Opened read-only Rex inspector ${blockId} for ${targetName(target)} in the Bottom pane. `
+				+ (nowWaiting ? `${inspectorName(nowWaiting)} is now waiting in a minimized Floating window. ` : "")
+				+ `Closing it does not stop the run.\n${controls(target, launch)}`);
+		} catch (error) {
+			return errorResult(error);
+		}
+	};
+
+	/** Closes the target's inspector. Callers hold the target's queue. */
+	const closeInspector = async (ctx: InspectorContext): Promise<InspectorResult> => {
+		const { target } = ctx;
+		const binding = readBinding(target);
+		if (!binding) return result(`No Rex inspector binding exists for ${targetName(target)}.`);
+		const path = bindingPath(target.asyncDir, target.index);
+		try {
+			const rex = rexFor(ctx);
+			if (!(await isAlive(rex, binding))) {
+				forget(binding, path);
+				return result(`Rex inspector ${binding.blockId} for ${targetName(target)} was already closed; removed its binding.`);
+			}
+			const address = { server: binding.server, session: binding.blockId };
+			const closed = await changeParentState(binding.parentBlockId, rex, address,
+				(state, spot) => closeInspectorBlock(spot, state, binding.blockId));
+			deleteBindingFor(path, binding.blockId);
+			return result(`Closed Rex inspector ${binding.blockId} for ${targetName(target)}. The run continues.`
+				+ (closed.swappedBack ? ` ${inspectorName(closed.swappedBack)} swapped back into the Bottom pane.`
+					: closed.fromBottomPane ? " The Bottom pane closed." : ""));
+		} catch (error) {
+			return errorResult(error);
+		}
+	};
+
 	return {
 		name: "rex",
 		available: (ctx) => Boolean(ctx.env.REX_BLOCK),
 		owns: (ctx) => readBinding(ctx.target) !== undefined,
 
-		async open(ctx, launch, params) {
-			const { target } = ctx;
-			const focus = params.focus === true;
-			try {
-				const rex = rexFor(ctx);
-				const probe = await rex.whoami().catch((error: unknown) => {
-					throw new RexError("REX_UNAVAILABLE", error instanceof Error ? error.message : String(error));
-				});
-				const parent = ctx.env.REX_BLOCK;
-				if (!parent) throw new RexError("REX_UNAVAILABLE", "REX_BLOCK is not set, so this Pi is not in a Rex pane");
-				const path = bindingPath(target.asyncDir, target.index);
-				const requestedAt = now();
-
-				const existing = readBinding(target);
-				if (existing) {
-					if (await isAlive(rex, existing)) {
-						const address = { server: existing.server, session: existing.blockId };
-						const swapped = existing.parentBlockId !== parent ? undefined : await changeParentState(parent, rex, address, async (state, spot) => {
-							const waiting = state.waiting.find((entry) => entry.blockId === existing.blockId);
-							return waiting && swapBackIntoBottomPane(spot, state, waiting, bottomPaneRatio());
-						});
-						if (focus) await rex.focusBlock(address, existing.blockId);
-						writeBinding(path, { ...existing, lastRequestedAt: requestedAt, ...(focus ? { lastFocusedAt: requestedAt } : {}) });
-						const focused = focus ? "; focused it" : "";
-						if (swapped) {
-							return result(`Rex inspector ${existing.blockId} for ${targetName(target)} was waiting; swapped it back into the Bottom pane${focused}.`
-								+ (swapped.nowWaiting ? ` ${inspectorName(swapped.nowWaiting)} is now waiting.` : ""));
-						}
-						const where = await describeWhere(rex, existing);
-						return result(`Rex inspector ${existing.blockId} for ${targetName(target)} is already open, ${where}${focused}.`);
-					}
-					forget(existing, path);
-				}
-
-				const address = { session: parent };
-				const { blockId, nowWaiting } = await changeParentState(parent, rex, address, async (state, spot) => {
-					const placed = await openInBottomPane(spot, state, { binding: path, layout: inspectorLayout(ctx, launch), ratio: bottomPaneRatio(), focus });
-					writeBinding(path, {
-						schemaVersion: 1,
-						kind: "rex-inspector",
-						runId: target.runId,
-						asyncDir: target.asyncDir,
-						...(target.index === undefined ? {} : { childIndex: target.index }),
-						...(launch.mission ? { missionId: launch.mission.id, missionPath: launch.mission.path } : {}),
-						command: launch.displayCommand,
-						blockId: placed.blockId,
-						parentBlockId: parent,
-						server: probe.server,
-						rexVersion: probe.rexVersion,
-						openedAt: requestedAt,
-						...(focus ? { lastFocusedAt: requestedAt } : {}),
-						lastRequestedAt: requestedAt,
-					});
-					return placed;
-				});
-				return result(`Opened read-only Rex inspector ${blockId} for ${targetName(target)} in the Bottom pane. `
-					+ (nowWaiting ? `${inspectorName(nowWaiting)} is now waiting in a minimized Floating window. ` : "")
-					+ `Closing it does not stop the run.\n${controls(target, launch)}`);
-			} catch (error) {
-				return errorResult(error);
-			}
-		},
+		open: (ctx, launch, params) => targetQueue.run(targetKey(ctx.target), () => openInspector(ctx, launch, params)),
 
 		async status(ctx) {
 			const { target } = ctx;
@@ -216,27 +256,6 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 			}
 		},
 
-		async close(ctx) {
-			const { target } = ctx;
-			const binding = readBinding(target);
-			if (!binding) return result(`No Rex inspector binding exists for ${targetName(target)}.`);
-			const path = bindingPath(target.asyncDir, target.index);
-			try {
-				const rex = rexFor(ctx);
-				if (!(await isAlive(rex, binding))) {
-					forget(binding, path);
-					return result(`Rex inspector ${binding.blockId} for ${targetName(target)} was already closed; removed its binding.`);
-				}
-				const address = { server: binding.server, session: binding.blockId };
-				const closed = await changeParentState(binding.parentBlockId, rex, address,
-					(state, spot) => closeInspectorBlock(spot, state, binding.blockId));
-				deleteBindingFor(path, binding.blockId);
-				return result(`Closed Rex inspector ${binding.blockId} for ${targetName(target)}. The run continues.`
-					+ (closed.swappedBack ? ` ${inspectorName(closed.swappedBack)} swapped back into the Bottom pane.`
-						: closed.fromBottomPane ? " The Bottom pane closed." : ""));
-			} catch (error) {
-				return errorResult(error);
-			}
-		},
+		close: (ctx) => targetQueue.run(targetKey(ctx.target), () => closeInspector(ctx)),
 	};
 }

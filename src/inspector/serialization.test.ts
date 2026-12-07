@@ -20,3 +20,14 @@ test("two inspectors opened at once take turns: the second swaps in and the firs
 	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: true }]);
 	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: h.rex.blockId(CHILD_0) }, waiting: [{ blockId: h.rex.blockId(RUN) }] });
 });
+
+test("an open and a close of one inspector at once take turns", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+
+	const [, closed] = await Promise.all([h.plugin().open(run, h.launch(run), {}), h.plugin().close!(run)]);
+	expect(text(closed)).toEndWith("for async run run-0001. The run continues. The Bottom pane closed.");
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(h.plugin().owns(run)).toBe(false);
+});
