@@ -1,10 +1,10 @@
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import type { Clock } from "../clock.ts";
 import { createKeyedQueue } from "../keyed-queue.ts";
 import { acquireLock } from "../lock-directory.ts";
 import { type BlockProcess, createRexClient, type RexAddress, type RexClient, RexError, type Runner } from "../rex/client.ts";
 import { findRex } from "../rex/lookup.ts";
-import { locateBlock } from "../rex/view.ts";
+import { locateBlock, type SessionView, type ViewLayer, type ViewWindow } from "../rex/view.ts";
 import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, readBindingFile, writeBinding } from "./binding.ts";
 import { type BottomPaneSpot, closeInspectorBlock, openInBottomPane, replaceInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
 import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
@@ -22,6 +22,12 @@ export interface InspectorDeps {
 }
 
 type Target = InspectorContext["target"];
+
+/** The Pi asking: its pane (`REX_BLOCK`, none outside Rex) and, from `whoami`, its Rex server and session. */
+interface Caller {
+	blockId?: string;
+	probe?: { server: string; sessionId?: string };
+}
 
 /** What a binding's block is doing. A binding whose state Rex can't tell is Unknown: the check throws. */
 type BindingState = { state: "alive" } | { state: "exited"; exitCode: number } | { state: "gone" } | { state: "stale" };
@@ -53,7 +59,7 @@ function inspectorName(entry: StateEntry): string {
 }
 
 /** One queue per target: its run directory's realpath and child index. */
-function targetKey(target: Target): string {
+function targetKey(target: Pick<Target, "asyncDir" | "index">): string {
 	let asyncDir = target.asyncDir;
 	try {
 		asyncDir = realpathSync(asyncDir);
@@ -84,7 +90,19 @@ function controls(target: Target, launch: InspectorLaunch): string {
 	return `Controls inside the inspector: ${names.join(", ")}.`;
 }
 
-export function createInspector(deps: InspectorDeps): InspectorPlugin {
+/** A Rex inspector instance: the plugin pi-subagents calls, and the Parent Pi's own duties. */
+export interface Inspector {
+	plugin: InspectorPlugin;
+	/**
+	 * On quit: closes every inspector in this Parent Pi's state, wherever it is now, with no
+	 * swap-back, deletes their bindings and then the state file. A Stale pane is left open,
+	 * and an inspector Rex can't check is left alone. Each inspector is addressed by its own
+	 * block, so this works after the Parent Pi's pane is gone.
+	 */
+	closeParentPiInspectors(env: NodeJS.ProcessEnv, parentBlockId: string): Promise<void>;
+}
+
+export function createInspector(deps: InspectorDeps): Inspector {
 	const now = () => new Date(deps.clock.now()).toISOString();
 	const rexFor = (ctx: InspectorContext): RexClient => {
 		const binary = findRex(ctx.env);
@@ -162,20 +180,40 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		});
 	};
 
-	/** Where the inspector is now, read live from Rex. */
-	const describeWhere = async (rex: RexClient, binding: InspectorBinding): Promise<string> => {
+	/**
+	 * Where the inspector is now, read live from Rex, as the caller sees it: another Parent
+	 * Pi's spots read "another Pi's", and a session or server other than the caller's is named.
+	 */
+	const describeWhere = async (rex: RexClient, binding: InspectorBinding, caller: Caller): Promise<string> => {
 		const view = await rex.view({ server: binding.server, session: binding.blockId });
 		const spot = locateBlock(view, binding.blockId);
 		if (!spot) throw new RexError("NOT_FOUND", `block ${binding.blockId} is not in any window`);
+		const where = spotPhrase(view, spot, binding, caller.blockId);
+		if (!caller.probe) return where;
+		if (caller.probe.server !== binding.server) return `${where} on Rex server ${binding.server}`;
+		const otherSession = caller.probe.sessionId !== undefined && view.session_id !== undefined && view.session_id !== caller.probe.sessionId;
+		return otherSession ? `${where} in Rex session "${view.label || view.session_id}"` : where;
+	};
+
+	/** Where the inspector's block is, relative to its Parent Pi: see `describeWhere`. */
+	const spotPhrase = (view: SessionView, spot: { window: ViewWindow; layer: ViewLayer }, binding: InspectorBinding, callerBlockId: string | undefined): string => {
 		const parentWindow = locateBlock(view, binding.parentBlockId)?.window;
-		if (spot.window !== parentWindow) {
-			return `in tab "${spot.window.label || `Window ${spot.window.window_id.replace(/^window:/, "").slice(0, 8)}`}"`;
-		}
+		const tabLabel = `"${spot.window.label || `Window ${spot.window.window_id.replace(/^window:/, "").slice(0, 8)}`}"`;
+		if (spot.window !== parentWindow) return `in tab ${tabLabel}`;
+		const own = binding.parentBlockId === callerBlockId;
 		if (spot.layer.kind !== "tiled") {
-			return spot.layer.state === "minimized" ? "waiting in a minimized Floating window" : "in a Floating window";
+			const window = own ? "a" : "another Pi's";
+			return spot.layer.state === "minimized" ? `waiting in ${window} minimized Floating window` : `in ${window} Floating window`;
 		}
 		const bottom = readParentState(parentStatePath(binding.parentBlockId)).bottom;
-		return bottom?.blockId === binding.blockId ? "in the Bottom pane" : "in the Parent Pi's tab";
+		if (bottom?.blockId === binding.blockId) return own ? "in the Bottom pane" : "in another Pi's Bottom pane";
+		return own ? "in the Parent Pi's tab" : `in another Pi's tab ${tabLabel}`;
+	};
+
+	/** The Pi asking, for `describeWhere`: its pane and, inside Rex, its server and session. A failed probe names neither. */
+	const callerOf = async (rex: RexClient, ctx: InspectorContext): Promise<Caller> => {
+		const blockId = ctx.env.REX_BLOCK || undefined;
+		return { blockId, probe: blockId ? await rex.whoami().catch(() => undefined) : undefined };
 	};
 
 	/** Opens or reuses the target's inspector. Callers hold the target's queue. */
@@ -208,23 +246,30 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 						return result(`Rex inspector ${existing.blockId} for ${targetName(target)} was waiting; swapped it back into the Bottom pane${focused}.`
 							+ (swapped.nowWaiting ? ` ${inspectorName(swapped.nowWaiting)} is now waiting.` : ""));
 					}
-					const where = await describeWhere(rex, existing);
-					return result(`Rex inspector ${existing.blockId} for ${targetName(target)} is already open, ${where}${focused}.`);
+					const where = await describeWhere(rex, existing, { blockId: parent, probe });
+					const staysThere = existing.parentBlockId === parent ? "" : "; it stays there";
+					return result(`Rex inspector ${existing.blockId} for ${targetName(target)} is already open, ${where}${focused}${staysThere}.`);
 				}
-				// Gone or Stale: forget the binding. An exited inspector closes, or is replaced in place, under the lock below.
+				// Gone or Stale: forget the binding. An exited inspector of this Parent Pi closes, or is replaced in place, under the lock below.
 				if (found?.state !== "exited") await forget(existing, path);
 			}
 			const exited = found?.state === "exited" ? existing : undefined;
+			const exitedHere = exited?.parentBlockId === parent ? exited : undefined;
+			if (exited && !exitedHere) {
+				// Another Pi's: close it first under that Pi's lock, so its previous inspector swaps back. Never hold two Parent Pi locks.
+				await changeParentState(exited.parentBlockId, rex, { server: exited.server, session: exited.blockId },
+					(state, spot) => closeInspectorBlock(spot, state, exited.blockId));
+			}
 
 			const address = { session: parent };
 			const tab = deps.settings().placement === "tab" ? tabLabel(target) : undefined;
 			const { blockId, nowWaiting, inPlace } = await changeParentState(parent, rex, address, async (state, spot) => {
 				const opening = { binding: path, layout: inspectorLayout(ctx, launch), focus };
 				// An exited inspector in this Pi's Bottom pane is replaced there, whatever the Placement.
-				const inPlace = exited !== undefined && state.bottom?.blockId === exited.blockId;
-				if (exited && !inPlace) await closeInspectorBlock(spot, state, exited.blockId);
+				const inPlace = exitedHere !== undefined && state.bottom?.blockId === exitedHere.blockId;
+				if (exitedHere && !inPlace) await closeInspectorBlock(spot, state, exitedHere.blockId);
 				const placed: { blockId: string; nowWaiting?: StateEntry } = inPlace
-					? await replaceInBottomPane(spot, state, exited.blockId, opening)
+					? await replaceInBottomPane(spot, state, exitedHere.blockId, opening)
 					: tab === undefined
 						? await openInBottomPane(spot, state, { ...opening, ratio: bottomPaneRatio() })
 						: await openInTab(spot, state, { ...opening, label: tab });
@@ -288,7 +333,28 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		}
 	};
 
-	return {
+	const closeParentPiInspectors = async (env: NodeJS.ProcessEnv, parentBlockId: string) => {
+		const binary = findRex(env);
+		if (!binary) return;
+		const rex = createRexClient(binary, deps.runner);
+		const { bottom, waiting, others } = readParentState(parentStatePath(parentBlockId));
+		await Promise.allSettled([...(bottom ? [bottom] : []), ...waiting, ...others].map(async (entry) => {
+			const hint = readBindingFile(entry.binding);
+			if (hint?.blockId !== entry.blockId) return;
+			await targetQueue.run(targetKey({ asyncDir: hint.asyncDir, index: hint.childIndex }), async () => {
+				const binding = readBindingFile(entry.binding);
+				if (binding?.blockId !== entry.blockId) return;
+				const found = await checkBinding(rex, binding);
+				if (found.state === "alive" || found.state === "exited") {
+					await rex.closeBlock({ server: binding.server, session: binding.blockId }, binding.blockId);
+				}
+				deleteBindingFor(entry.binding, binding.blockId);
+			});
+		}));
+		await withParentLock(parentBlockId, async (statePath) => rmSync(statePath, { force: true }));
+	};
+
+	const plugin: InspectorPlugin = {
 		name: "rex",
 		available: (ctx) => Boolean(ctx.env.REX_BLOCK),
 		owns: (ctx) => readBinding(ctx.target) !== undefined,
@@ -307,10 +373,10 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 				let line: string;
 				switch (found.state) {
 					case "alive":
-						line = `Rex inspector ${binding.blockId} is open for ${name}, ${await describeWhere(rex, binding)}.`;
+						line = `Rex inspector ${binding.blockId} is open for ${name}, ${await describeWhere(rex, binding, await callerOf(rex, ctx))}.`;
 						break;
 					case "exited":
-						line = `Rex inspector ${binding.blockId} for ${name} has exited (code ${found.exitCode}); its pane is still open, ${await describeWhere(rex, binding)}.`;
+						line = `Rex inspector ${binding.blockId} for ${name} has exited (code ${found.exitCode}); its pane is still open, ${await describeWhere(rex, binding, await callerOf(rex, ctx))}.`;
 						break;
 					case "gone":
 						line = `Rex inspector ${binding.blockId} for ${name} no longer exists.`;
@@ -327,4 +393,5 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 
 		close: (ctx) => targetQueue.run(targetKey(ctx.target), () => closeInspector(ctx)),
 	};
+	return { plugin, closeParentPiInspectors };
 }

@@ -15,6 +15,8 @@ export interface ViewWindow {
 }
 
 export interface SessionView {
+	session_id?: string;
+	label?: string;
 	active_window_id?: string;
 	windows: ViewWindow[];
 }

@@ -2,6 +2,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Clock, systemClock } from "./clock.ts";
+import { withinGrace } from "./grace.ts";
 import { createInspector } from "./inspector/plugin.ts";
 import { resolveSettings, SETTINGS_NAMESPACE, settingsWarning } from "./inspector/settings.ts";
 import {
@@ -36,7 +37,7 @@ function defaultDeps(): ExtensionDeps {
  */
 export function createExtension(deps: ExtensionDeps): (pi: ExtensionAPI) => void {
 	return (pi) => {
-		const plugin = createInspector({
+		const { plugin, closeParentPiInspectors } = createInspector({
 			runner: deps.runner,
 			clock: deps.clock,
 			stateRoot: deps.stateRoot,
@@ -54,9 +55,14 @@ export function createExtension(deps: ExtensionDeps): (pi: ExtensionAPI) => void
 			const { problems } = resolveSettings(deps.env, readNamespace(pi));
 			if (problems.length > 0) ctx.ui.notify(settingsWarning(problems), "warning");
 		});
-		pi.on("session_shutdown", () => {
+		pi.on("session_shutdown", async (event) => {
+			// Only a Pi in a Rex pane whose registration was accepted is a Parent Pi; runner children inherit REX_BLOCK but are never accepted.
+			const parentBlockId = registration && deps.env.REX_BLOCK;
 			registration?.dispose();
 			registration = undefined;
+			if (event.reason === "quit" && parentBlockId) {
+				await withinGrace(closeParentPiInspectors(deps.env, parentBlockId), deps.clock);
+			}
 		});
 	};
 }

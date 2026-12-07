@@ -33,6 +33,20 @@ The `placement` setting decides where a new inspector opens, for Run inspectors 
 - A Child inspector's tab is labelled `<agent> · <step label>`, falling back to `child` and `child <N>`. A Run inspector's tab is labelled `run <first 8 characters of the run id>`.
 - Asking for an inspector in a tab, whether it opened there or you moved it there, focuses it there if you asked for focus. It's never pulled into the Bottom pane.
 
+## Closing
+
+- **Quitting Pi** closes every inspector its pane opened, wherever it is now: the Bottom pane, Waiting inspectors and inspectors in tabs. Nothing swaps back while they close. A pane Rex restarted with a shell in place of the inspector is left open. This also works when Pi quits because you closed its pane.
+- **`/reload`, `/new`, `/resume` and `/fork`** close nothing. The next Pi in the same pane carries on with the same Bottom pane and Waiting inspectors.
+- Only the Pi in the pane that opened an inspector closes it on quit. Runner children, which run inside that pane, never do.
+
+## Several Pis
+
+- **Any Pi can report on or close any inspector,** including one another Pi opened, through `inspector.status` and `inspector.close`. That works from a Pi outside Rex too, as long as `rex` can be found.
+- **Asking for another Pi's inspector** leaves it where it is: in that Pi's Bottom pane, Waiting or in a tab. With focus requested, it's focused there. Results say `another Pi's` for its spots, and name the Rex session or server when it's not yours.
+- **Closing another Pi's Bottom pane inspector** swaps that Pi's previous inspector back, as it would for that Pi.
+- **If another Pi's inspector has exited, was closed, or no longer runs,** asking for it opens a fresh one under your own Placement.
+- **Orphans,** inspectors whose Pi's pane is gone, stay open until you close them by hand or with `inspector.close` from any Pi.
+
 ## Settings
 
 Put the options under `piSubagentsRexInspector` in your user `settings.json` or in a project's `.pi/settings.json`:
