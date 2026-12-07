@@ -1,66 +1,15 @@
+import type { Clock } from "../clock.ts";
 import { withinGrace } from "../grace.ts";
-import { parseLingerSeconds } from "../pane-transport.ts";
-import { scheduleLinger, type LingerTimers } from "./linger.ts";
 import { createRexClient, runCommand, type RexClient, type Runner } from "../rex/client.ts";
 import { findRex } from "../rex/lookup.ts";
 import { createPlacement, type Placement } from "../rex/placement.ts";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { REPORT_FLAG } from "../reporter.ts";
-import {
-	INSPECTOR_REGISTER_EVENT,
-	type InspectorContext,
-	type InspectorLaunch,
-	type InspectorPlugin,
-	type InspectorResult,
-	type InspectorRegistration,
-	type InspectorRegistrationRequest,
-} from "./types.ts";
+import type { InspectorContext, InspectorPlugin, InspectorResult } from "./types.ts";
 
-interface InspectorDeps {
-	log?: (message: string) => void;
-	shutdownGraceMs?: number;
-	lookup?: (env: NodeJS.ProcessEnv) => string | undefined;
+export interface InspectorDeps {
+	clock: Clock;
 	runner?: Runner;
-	timers?: LingerTimers;
-	settings?: () => { lingerSeconds?: unknown } | undefined;
-}
-
-export function registerInspector(pi: ExtensionAPI, deps: InspectorDeps = {}) {
-	const inspector = createInspector(deps);
-	let registration: InspectorRegistration | undefined;
-	let logged = false;
-	pi.on("session_start", (_event, ctx) => {
-		registration?.dispose();
-		registration = undefined;
-		if (pi.getFlag(REPORT_FLAG)) return;
-		const request: InspectorRegistrationRequest = { version: 1, plugin: inspector.plugin };
-		pi.events.emit(INSPECTOR_REGISTER_EVENT, request);
-		if (request.result?.ok) registration = request.result.registration;
-		else if (request.result && !logged) {
-			const message = `pi-rex-panes inspector registration failed: ${request.result.error.message}`;
-			if (deps.log) {
-				deps.log(message);
-				logged = true;
-			} else if (ctx.hasUI) {
-				ctx.ui.notify(message, "warning");
-				logged = true;
-			}
-		}
-	});
-	let closing: Promise<void> | undefined;
-	return {
-		openAutomatically: inspector.openAutomatically,
-		registered: () => registration !== undefined,
-		available: (env = process.env) => registration !== undefined && inspector.available(env),
-		shutdown() {
-			if (closing) return closing;
-			const current = registration;
-			registration = undefined;
-			return closing = (async () => {
-				try { current?.dispose(); } finally { await inspector.shutdown(); }
-			})();
-		},
-	};
+	lookup?: (env: NodeJS.ProcessEnv) => string | undefined;
+	shutdownGraceMs?: number;
 }
 
 function result(text: string, isError = false): InspectorResult {
@@ -71,11 +20,10 @@ interface PaneEntry {
 	id: string;
 	rex: RexClient;
 	placement: Placement;
-	cancelLinger?: () => void;
 	closing?: Promise<InspectorResult>;
 }
 
-export function createInspector(deps: InspectorDeps = {}) {
+export function createInspector(deps: InspectorDeps) {
 	const lookup = deps.lookup ?? findRex;
 	const runner = deps.runner ?? runCommand;
 	const panes = new Map<string, PaneEntry>();
@@ -86,14 +34,13 @@ export function createInspector(deps: InspectorDeps = {}) {
 	const connect = (ctx: InspectorContext) => {
 		if (connection) return connection;
 		const binary = lookup(ctx.env);
-		if (!binary || !ctx.env.REX_SESSION || !ctx.env.REX_BLOCK) throw new Error("Rex inspector is unavailable");
-		const rex = createRexClient(binary, ctx.env.REX_SESSION, runner);
+		if (!binary || !ctx.env.REX_BLOCK) throw new Error("Rex inspector is unavailable");
+		const rex = createRexClient(binary, ctx.env.REX_BLOCK, runner);
 		return connection = {
 			rex, placement: createPlacement(rex, ctx.env.REX_BLOCK),
 		};
 	};
 	const forget = (target: string, pane: PaneEntry) => {
-		pane.cancelLinger?.();
 		pane.placement.forget(pane.id);
 		if (panes.get(target) === pane) panes.delete(target);
 	};
@@ -101,7 +48,6 @@ export function createInspector(deps: InspectorDeps = {}) {
 		const pane = panes.get(target);
 		if (!pane) return result("Rex inspector is closed.");
 		if (pane.closing) return pane.closing;
-		pane.cancelLinger?.();
 		const { id, rex } = pane;
 		const closing = (async () => {
 			try {
@@ -134,10 +80,9 @@ export function createInspector(deps: InspectorDeps = {}) {
 		const closed = await closeEntry(target);
 		return closed.isError ? { error: closed } : {};
 	};
-	const available = (env = process.env) => Boolean(env.REX_SESSION && env.REX_BLOCK && lookup(env));
 	const plugin: InspectorPlugin = {
-		name: "rex-panes",
-		available: (ctx) => available(ctx.env),
+		name: "rex",
+		available: (ctx) => Boolean(ctx.env.REX_BLOCK),
 		owns: (ctx) => panes.has(key(ctx)),
 		async open(ctx, launch, params) {
 			const existing = opening.get(key(ctx));
@@ -175,41 +120,17 @@ export function createInspector(deps: InspectorDeps = {}) {
 		},
 		close: (ctx) => closeEntry(key(ctx)),
 	};
-	const linger = (ctx: InspectorContext) => {
-		const target = key(ctx);
-		const pane = panes.get(target);
-		if (!pane || pane.cancelLinger || shutdownSignal.signal.aborted) return;
-		let value: unknown = ctx.env.PI_REX_PANES_LINGER_SECONDS?.trim();
-		if (!value) {
-			try { value = deps.settings?.()?.lingerSeconds; }
-			catch { /* Use the default when settings cannot be read. */ }
-		}
-		pane.cancelLinger = scheduleLinger({
-			delayMs: parseLingerSeconds(value) * 1_000, timers: deps.timers,
-			isFocused: async () => await pane.rex.focusedBlockId() === pane.id,
-			close: () => { if (panes.get(target) === pane) void closeEntry(target); },
-		});
-	};
 	let stopping: Promise<void> | undefined;
 	return {
 		plugin,
-		available,
-		async openAutomatically(ctx: InspectorContext, launch: InspectorLaunch) {
-			const opened = await plugin.open(ctx, launch, { focus: false });
-			const pane = panes.get(key(ctx));
-			return () => {
-				if (!opened.isError && pane && panes.get(key(ctx)) === pane) linger(ctx);
-			};
-		},
 		shutdown() {
 			if (stopping) return stopping;
 			shutdownSignal.abort();
-			for (const pane of panes.values()) pane.cancelLinger?.();
 			const cleanup = async () => {
 				await Promise.allSettled([...opening.values()]);
 				await Promise.allSettled([...panes.keys()].map(closeEntry));
 			};
-			return stopping = withinGrace(cleanup(), deps.shutdownGraceMs);
+			return stopping = withinGrace(cleanup(), deps.clock, deps.shutdownGraceMs);
 		},
 	};
 }

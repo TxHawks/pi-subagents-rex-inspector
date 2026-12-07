@@ -1,0 +1,161 @@
+// Test doubles for the extension entry, the package's one test seam.
+// Each test builds its own harness, so tests share nothing and run concurrently.
+import { afterAll, beforeAll } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { Clock } from "../clock.ts";
+import { createExtension } from "../index.ts";
+import {
+	INSPECTOR_REGISTER_EVENT,
+	type InspectorContext,
+	type InspectorPlugin,
+	type InspectorRegistrationRequest,
+} from "../inspector/types.ts";
+import type { Runner } from "../rex/client.ts";
+
+export const PARENT_BLOCK = "block:0190a0b1-0000-7000-8000-000000000001";
+
+/**
+ * Call once at the top level of a test file. Returns a function that makes a fresh
+ * temp directory per test, all removed after the file's tests finish.
+ */
+export function useTempRoots(): () => string {
+	let parent: string | undefined;
+	beforeAll(() => { parent = mkdtempSync(join(tmpdir(), "pi-subagents-rex-inspector-test-")); });
+	afterAll(() => { if (parent) rmSync(parent, { recursive: true, force: true }); });
+	return () => {
+		if (!parent) throw new Error("useTempRoots() must be called at the top level of the test file");
+		return mkdtempSync(join(parent, "case-"));
+	};
+}
+
+/** A clock whose timers fire only when the test advances it. */
+export function createFakeClock(start = Date.parse("2026-12-07T12:00:00.000Z")) {
+	let now = start;
+	let nextId = 0;
+	const timers = new Map<number, { at: number; callback: () => void }>();
+	const clock: Clock = {
+		now: () => now,
+		setTimeout(callback, ms) {
+			const id = ++nextId;
+			timers.set(id, { at: now + ms, callback });
+			return id;
+		},
+		clearTimeout(handle) { timers.delete(handle as number); },
+	};
+	return {
+		clock,
+		/** Moves time forward, firing due timers in order and letting their promise chains settle. */
+		async advance(ms: number) {
+			const end = now + ms;
+			while (true) {
+				const [id, timer] = [...timers].filter(([, timer]) => timer.at <= end)
+					.sort(([a, x], [b, y]) => x.at - y.at || a - b)[0] ?? [];
+				if (id === undefined || !timer) break;
+				timers.delete(id);
+				now = timer.at;
+				timer.callback();
+				await settle();
+			}
+			now = end;
+			await settle();
+		},
+	};
+}
+
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/** How the fake pi-subagents answers the registration request. */
+export type RegistrationAnswer = "accepted" | "rejected" | "unanswered";
+
+/**
+ * A fake `pi`: its event bus answers the inspector registration request the way
+ * pi-subagents does, and it fires session events with a minimal `ctx`.
+ */
+export function createFakePi(options: { answer?: RegistrationAnswer; settings?: Record<string, unknown> } = {}) {
+	const answer = options.answer ?? "accepted";
+	const handlers = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>();
+	const registered = new Map<string, InspectorPlugin>();
+	const notices: { message: string; type: string }[] = [];
+	const pi = {
+		on(name: string, handler: (event: unknown, ctx: unknown) => unknown) {
+			handlers.set(name, [...handlers.get(name) ?? [], handler]);
+		},
+		getSettings: () => structuredClone(options.settings ?? {}),
+		events: {
+			emit(name: string, data: unknown) {
+				if (name !== INSPECTOR_REGISTER_EVENT || answer === "unanswered") return;
+				const request = data as InspectorRegistrationRequest;
+				const { plugin } = request;
+				if (answer === "rejected" || registered.has(plugin.name)) {
+					request.result = { ok: false, error: new Error(`Inspector "${plugin.name}" is already registered.`) };
+					return;
+				}
+				registered.set(plugin.name, plugin);
+				request.result = { ok: true, registration: { dispose() {
+					if (registered.get(plugin.name) === plugin) registered.delete(plugin.name);
+				} } };
+			},
+			on: () => () => {},
+		},
+	};
+	const fire = async (name: string, event: unknown, ctx: unknown) => {
+		for (const handler of handlers.get(name) ?? []) await handler(event, ctx);
+	};
+	return {
+		pi: pi as unknown as ExtensionAPI,
+		notices,
+		/** Plugins currently registered with the fake pi-subagents. */
+		registeredPlugins: () => [...registered.values()],
+		startSession: (session: { hasUI?: boolean; reason?: string } = {}) => fire(
+			"session_start",
+			{ type: "session_start", reason: session.reason ?? "startup" },
+			{ hasUI: session.hasUI ?? true, ui: { notify: (message: string, type = "info") => notices.push({ message, type }) } },
+		),
+		shutdownSession: (reason: "quit" | "reload" | "new" | "resume" | "fork" = "quit") =>
+			fire("session_shutdown", { type: "session_shutdown", reason }, { hasUI: true }),
+	};
+}
+
+const noRex: Runner = async (_binary, args) => {
+	throw new Error(`This test has no fake Rex, but the plugin ran: rex ${args.join(" ")}`);
+};
+
+/**
+ * One Pi process running the extension: a fake `pi`, its env, a fake clock and a
+ * state root in a fresh temp directory. Several harnesses sharing a runner act as several Pis.
+ */
+export function createHarness(makeRoot: () => string, options: {
+	env?: NodeJS.ProcessEnv;
+	settings?: Record<string, unknown>;
+	answer?: RegistrationAnswer;
+	runner?: Runner;
+} = {}) {
+	const root = makeRoot();
+	const env = options.env ?? { REX_BLOCK: PARENT_BLOCK };
+	const time = createFakeClock();
+	const fake = createFakePi({ answer: options.answer, settings: options.settings });
+	createExtension({ runner: options.runner ?? noRex, env, clock: time.clock, stateRoot: join(root, "state") })(fake.pi);
+	return {
+		...fake,
+		env,
+		root,
+		/** The registered `rex` plugin, as pi-subagents would call it. */
+		plugin(): InspectorPlugin {
+			const plugin = fake.registeredPlugins().find((candidate) => candidate.name === "rex");
+			if (!plugin) throw new Error("The rex plugin is not registered");
+			return plugin;
+		},
+		/** An inspector context for a run under this test's root, as pi-subagents builds it. */
+		context(target: { runId?: string; index?: number; env?: NodeJS.ProcessEnv } = {}): InspectorContext {
+			const runId = target.runId ?? "run-0001";
+			return {
+				cwd: root,
+				env: target.env ?? env,
+				target: { runId, asyncDir: join(root, "runs", runId), index: target.index, status: { state: "running", cwd: root } },
+			};
+		},
+	};
+}

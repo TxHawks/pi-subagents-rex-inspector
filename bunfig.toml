@@ -1,0 +1,3 @@
+[test]
+# Every test builds its own fakes and temp directories, so every test file runs concurrently.
+concurrentTestGlob = "**/*.test.ts"

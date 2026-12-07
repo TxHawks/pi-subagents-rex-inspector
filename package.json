@@ -1,27 +1,32 @@
 {
-  "name": "pi-rex-panes",
-  "version": "0.2.0",
-  "description": "Delegate Pi tasks to agents with isolated contexts.",
+  "name": "pi-subagents-rex-inspector",
+  "version": "0.1.0",
+  "description": "A pi-subagents inspector plugin that opens inspectors for background runs in Rex.",
   "type": "module",
   "license": "MIT",
-  "author": "remy90",
+  "author": "TxHawks",
+  "contributors": [
+    "remy90"
+  ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/remy90/pi-rex-panes.git"
+    "url": "git+https://github.com/TxHawks/pi-subagents-rex-inspector.git"
   },
-  "homepage": "https://github.com/remy90/pi-rex-panes#readme",
+  "homepage": "https://github.com/TxHawks/pi-subagents-rex-inspector#readme",
   "bugs": {
-    "url": "https://github.com/remy90/pi-rex-panes/issues"
+    "url": "https://github.com/TxHawks/pi-subagents-rex-inspector/issues"
   },
   "keywords": [
     "pi-package",
     "pi",
+    "pi-subagents",
     "rex",
-    "subagent"
+    "inspector"
   ],
   "files": [
     "src",
     "!src/**/*.test.ts",
+    "!src/test/**",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -36,14 +41,12 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-agent-core": "*",
-    "@earendil-works/pi-coding-agent": "*",
-    "@earendil-works/pi-tui": "*",
-    "typebox": "*"
+    "@earendil-works/pi-coding-agent": "*"
   },
   "devDependencies": {
+    "@earendil-works/pi-agent-core": "1.8.0",
     "@types/bun": "1.3.14",
+    "pi-subagents": "0.90.0",
     "typescript": "5.9.3"
   }
 }

@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
-import { createInspector, registerInspector } from "./inspector.ts";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { INSPECTOR_REGISTER_EVENT, type InspectorRegistrationRequest } from "./types.ts";
+import { createInspector } from "./plugin.ts";
 import type { InspectorContext, InspectorLaunch } from "./types.ts";
 import type { Runner } from "../rex/client.ts";
+import { createFakeClock } from "../test/harness.ts";
 
 const context: InspectorContext = {
-	cwd: "/parent", env: { REX_SESSION: "session", REX_BLOCK: "parent" },
+	cwd: "/parent", env: { REX_BLOCK: "parent" },
 	target: { runId: "run", asyncDir: "/runs/run", status: { state: "running", cwd: "/child" } },
 };
 const launch: InspectorLaunch = {
@@ -34,7 +33,7 @@ function harness(failure?: "probe" | "close") {
 		if (args.includes("close") && !live.delete(args[5]!)) return { code: 1, stdout: "", stderr: "Block not found" };
 		return { code: 0, stdout: "", stderr: "" };
 	};
-	return { ...createInspector({ lookup: () => "/bin/rex", runner }), commands, live, exited };
+	return { ...createInspector({ lookup: () => "/bin/rex", runner, clock: createFakeClock().clock }), commands, live, exited };
 }
 
 test("inspector opens launch argv unchanged in a right split and focuses on request", async () => {
@@ -43,11 +42,11 @@ test("inspector opens launch argv unchanged in a right split and focuses on requ
 	const result = await h.plugin.open(context, launch, { focus: true });
 	expect(result.isError).not.toBe(true);
 	expect(h.commands[0]).toEqual([
-		"--autostart=false", "--timeout", "3s", "split", "-s", "session", "-b", "parent", "--split=right",
+		"--autostart=false", "--timeout", "3s", "split", "-s", "parent", "-b", "parent", "--split=right",
 		"--ratio", "40", "--focus=false", "--label", "pi-inspector-run", "-c", "/child", "--shell=none",
 		"--keep-open", "--json", "--", "/bin/node", "/inspector.js", "argument with spaces", "--flag",
 	]);
-	expect(h.commands[1]).toEqual(["--autostart=false", "--timeout", "3s", "block", "focus", "pane-1", "-s", "session"]);
+	expect(h.commands[1]).toEqual(["--autostart=false", "--timeout", "3s", "block", "focus", "pane-1", "-s", "parent"]);
 	expect(h.plugin.owns(context)).toBe(true);
 });
 
@@ -79,17 +78,8 @@ test("status observes missing panes and close leaves unowned panes and runs alon
 	expect((await h.plugin.status!(context)).content).toEqual([{ type: "text", text: "Rex inspector is closed." }]);
 	expect(h.plugin.owns(context)).toBe(false);
 	expect(h.commands.filter((args) => args.includes("close"))).toEqual([
-		["--autostart=false", "--timeout", "3s", "block", "close", "pane-1", "-s", "session"],
+		["--autostart=false", "--timeout", "3s", "block", "close", "pane-1", "-s", "parent"],
 	]);
-});
-
-test("inspector availability requires its parent session, block and executable", () => {
-	const h = harness();
-	for (const env of [{}, { REX_SESSION: "s" }, { REX_BLOCK: "p" }]) {
-		expect(h.plugin.available({ ...context, env })).toBe(false);
-	}
-	const unavailable = createInspector({ lookup: () => undefined });
-	expect(unavailable.plugin.available(context)).toBe(false);
 });
 
 test("concurrent opens share one pane and a missing pane can reopen", async () => {
@@ -154,7 +144,7 @@ test("shutdown waits for an in-flight split and closes its returned block", asyn
 	const splitting = new Promise<void>((resolve) => { started = resolve; });
 	const closed: string[] = [];
 	const h = createInspector({
-		lookup: () => "rex",
+		lookup: () => "rex", clock: createFakeClock().clock,
 		runner: async (_binary, args) => {
 			if (args.includes("split")) {
 				started();
@@ -173,10 +163,12 @@ test("shutdown waits for an in-flight split and closes its returned block", asyn
 	expect(h.plugin.owns(context)).toBe(false);
 });
 
-test("inspector shutdown returns within its grace when Rex hangs", async () => {
+test("inspector shutdown gives up after its 5 s grace when Rex hangs", async () => {
 	let closing = false;
+	let stopped = false;
+	const time = createFakeClock();
 	const h = createInspector({
-		lookup: () => "rex", shutdownGraceMs: 5,
+		lookup: () => "rex", clock: time.clock,
 		runner: async (_binary, args) => {
 			if (args.includes("split")) return { code: 0, stdout: '{"block_ids":["hung-pane"]}', stderr: "" };
 			closing = true;
@@ -184,76 +176,10 @@ test("inspector shutdown returns within its grace when Rex hangs", async () => {
 		},
 	});
 	await h.plugin.open(context, launch, {});
-	await h.shutdown();
+	const stopping = h.shutdown().then(() => { stopped = true; });
+	await time.advance(4_999);
 	expect(closing).toBe(true);
-}, 100);
-
-function registrationHarness(outcome: "absent" | "rejected" | "accepted", useLog = true, hasUI = false) {
-	const handlers = new Map<string, Function[]>();
-	const emitted: InspectorRegistrationRequest[] = [];
-	const log: string[] = [];
-	const notices: { message: string; level: string }[] = [];
-	let disposed = 0;
-	const pi = {
-		on(name: string, handler: Function) { handlers.set(name, [...handlers.get(name) ?? [], handler]); },
-		getFlag: () => false,
-		events: { emit(name: string, request: InspectorRegistrationRequest) {
-			expect(name).toBe(INSPECTOR_REGISTER_EVENT);
-			emitted.push(request);
-			if (outcome === "accepted") request.result = { ok: true, registration: { dispose() { disposed++; } } };
-			if (outcome === "rejected") request.result = { ok: false, error: new Error("Rejected plugin") };
-		} },
-	} as unknown as ExtensionAPI;
-	const handle = registerInspector(pi, {
-		lookup: (env) => env.REX_BIN_DIR === "/bin" ? "/bin/rex" : undefined,
-		log: useLog ? (message) => log.push(message) : undefined,
-	});
-	return {
-		emitted, log, notices, registered: handle.registered, available: handle.available, shutdown: handle.shutdown, disposed: () => disposed,
-		async fire(name: string) {
-			for (const handler of handlers.get(name) ?? []) await handler({}, {
-				hasUI, ui: { notify: (message: string, level: string) => notices.push({ message, level }) },
-			});
-		},
-	};
-}
-
-test("Fleet availability requires registration and a usable Rex connection", async () => {
-	const h = registrationHarness("accepted");
-	const env = { REX_SESSION: "s", REX_BLOCK: "p", REX_BIN_DIR: "/bin" };
-	expect(h.available(env)).toBe(false);
-	await h.fire("session_start");
-	expect(h.available(env)).toBe(true);
-	for (const outside of [{}, { REX_SESSION: "s", REX_BIN_DIR: "/bin" }, { REX_SESSION: "s", REX_BLOCK: "p" }]) {
-		expect(h.available(outside)).toBe(false);
-	}
-	await h.shutdown();
-	expect(h.available(env)).toBe(false);
+	expect(stopped).toBe(false);
+	await time.advance(1);
+	await stopping;
 });
-
-test.each([true, false])("registration rejection warns once through UI=%s", async (hasUI) => {
-	const h = registrationHarness("rejected", false, hasUI);
-	await h.fire("session_start");
-	await h.fire("session_start");
-	expect(h.log).toEqual([]);
-	expect(h.notices).toEqual(hasUI ? [{
-		message: "pi-rex-panes inspector registration failed: Rejected plugin", level: "warning",
-	}] : []);
-	await h.shutdown();
-});
-
-test.each(["absent", "rejected", "accepted"] as const)("inspector registration handles %s listeners", async (outcome) => {
-	const h = registrationHarness(outcome);
-	await h.fire("session_start");
-	expect(h.registered()).toBe(outcome === "accepted");
-	expect(h.emitted[0]!.version).toBe(1);
-	expect(h.emitted[0]!.plugin.name).toBe("rex-panes");
-	await h.fire("session_start");
-	expect(h.disposed()).toBe(outcome === "accepted" ? 1 : 0);
-	await h.shutdown();
-	expect(h.disposed()).toBe(outcome === "accepted" ? 2 : 0);
-	expect(h.registered()).toBe(false);
-	expect(h.log).toHaveLength(outcome === "rejected" ? 1 : 0);
-	if (outcome === "rejected") expect(h.log[0]).toContain("Rejected plugin");
-});
-

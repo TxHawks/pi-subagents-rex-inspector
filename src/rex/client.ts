@@ -1,7 +1,4 @@
 import { spawn } from "node:child_process";
-import { setTimeout as sleep } from "node:timers/promises";
-
-const WAIT_ATTEMPTS = 3;
 
 function hasExitCode(payload: unknown): boolean {
 	return typeof payload === "object" && payload !== null && "exit_code" in payload && Number.isInteger(payload.exit_code);
@@ -15,10 +12,6 @@ export interface CommandResult {
 
 export type Runner = (binary: string, args: string[], options?: { signal?: AbortSignal }) => Promise<CommandResult>;
 
-export class UncertainPaneLaunch extends Error {
-	readonly mayHaveStarted = true;
-}
-
 export interface PaneOptions {
 	anchor: string;
 	direction: "right" | "below";
@@ -28,6 +21,7 @@ export interface PaneOptions {
 	argv: string[];
 }
 
+// `session` is anything Rex accepts as a session; the inspector passes its Parent Pi's $REX_BLOCK.
 export function createRexClient(binary: string, session: string, runner: Runner = runCommand) {
 	const run = (args: string[], options?: { signal?: AbortSignal }) =>
 		runner(binary, ["--autostart=false", "--timeout", "3s", ...args], options);
@@ -62,55 +56,19 @@ export function createRexClient(binary: string, session: string, runner: Runner 
 		closePane(blockId: string) {
 			return run(["block", "close", blockId, "-s", session]);
 		},
-		async waitPane(blockId: string, options?: { signal?: AbortSignal }): Promise<void> {
-			const signal = options?.signal;
-			let attempts = 0;
-			while (true) {
-				signal?.throwIfAborted();
-				if (attempts < WAIT_ATTEMPTS) {
-					attempts++;
-					try {
-						const result = await run(["wait", blockId, "-s", session, "--json"], options);
-						signal?.throwIfAborted();
-						if (result.code !== null && hasExitCode(JSON.parse(result.stdout))) return;
-					} catch { /* Confirm the child state after a failed wait. */ }
-				}
-				signal?.throwIfAborted();
-				let running = false;
-				try {
-					const state = await paneProcess(blockId, options);
-					if (state === "exited") return;
-					running = state === "running";
-				} catch { /* Keep monitoring while Rex is unavailable. */ }
-				signal?.throwIfAborted();
-				if (!running) {
-					try {
-						const ids = await listPaneIds(options);
-						signal?.throwIfAborted();
-						if (!ids.has(blockId)) return;
-					} catch { /* An unreachable server gives no evidence of exit. */ }
-				}
-				signal?.throwIfAborted();
-				await sleep(attempts < WAIT_ATTEMPTS ? attempts * 100 : 1000, undefined, { signal });
-			}
-		},
 		async openPane(options: PaneOptions): Promise<string> {
 			const result = await run([
 				"split", "-s", session, "-b", options.anchor, `--split=${options.direction}`,
 				"--ratio", String(options.ratio), "--focus=false", "--label", options.label,
 				"-c", options.cwd, "--shell=none", "--keep-open", "--json", "--", ...options.argv,
 			]);
-			if (result.code !== 0) {
-				const message = result.stderr || "Rex split failed";
-				if (result.code === null || /timed?\s*out|timeout/i.test(message)) throw new UncertainPaneLaunch(message);
-				throw new Error(message);
-			}
+			if (result.code !== 0) throw new Error(result.stderr || "Rex split failed");
 			try {
 				const data = JSON.parse(result.stdout);
 				const id: unknown = data.block_ids?.[0];
 				if (typeof id === "string" && id) return id;
-			} catch { /* A successful split may already have launched the child. */ }
-			throw new UncertainPaneLaunch("Rex split returned no usable block ID");
+			} catch { /* Report the missing block ID below. */ }
+			throw new Error("Rex split returned no usable block ID");
 		},
 	};
 }
