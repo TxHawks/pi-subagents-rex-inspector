@@ -60,11 +60,15 @@ export function createRexClient(binary: string, runner: Runner) {
 	const api = (address: RexAddress, method: string, params: object = {}) =>
 		run(["api", "call", "-s", address.session, method, JSON.stringify(params)], address.server) as Promise<Record<string, unknown>>;
 	return {
-		/** The probe: the server's endpoint and Rex's version. */
-		async whoami(): Promise<{ server: string; rexVersion: string }> {
+		/** The probe: the server's endpoint, Rex's version, and the caller's session when it runs in a Rex pane. */
+		async whoami(): Promise<{ server: string; rexVersion: string; sessionId?: string }> {
 			const data = await run(["whoami", "--json"]) as Record<string, unknown>;
 			if (typeof data.endpoint !== "string") throw new RexError("VALIDATION_ERROR", "rex whoami returned no endpoint");
-			return { server: data.endpoint, rexVersion: typeof data.rex_version === "string" ? data.rex_version : "unknown" };
+			return {
+				server: data.endpoint,
+				rexVersion: typeof data.rex_version === "string" ? data.rex_version : "unknown",
+				...(typeof data.session_id === "string" ? { sessionId: data.session_id } : {}),
+			};
 		},
 		view: (address: RexAddress) => api(address, "session.view") as Promise<unknown> as Promise<SessionView>,
 		/** Opens a split next to `anchor_id` and returns the new block's id. */

@@ -236,7 +236,7 @@ export function createFakeRex() {
 		}
 		const [verb, ...more] = command;
 		if (verb === "whoami" && more.join(" ") === "--json") {
-			return ok({ endpoint: FAKE_REX_SERVER, rex_version: "1.0.2-preview.1", api_revision: 37 });
+			return ok({ endpoint: FAKE_REX_SERVER, rex_version: "1.0.2-preview.1", api_revision: 37, session_id: SESSION_ID });
 		}
 		const call = verb === "api" ? more[3] : verb === "block" && more[0] === "call" ? more.at(-1) : undefined;
 		if (nextFailure && call === nextFailure.call) {

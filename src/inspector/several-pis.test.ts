@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FakeRex } from "../test/fake-rex.ts";
+import { FAKE_REX_SERVER, type FakeRex } from "../test/fake-rex.ts";
 import { createHarness, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
@@ -172,4 +172,28 @@ test.each([
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ parentBlockId: other.env.REX_BLOCK });
 	expect(readJson(other.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 	expect(existsSync(h.stateFile)).toBe(false);
+});
+
+test.each([
+	["in another Rex session", { session_id: "session:0190a0b1-0000-7000-8000-0000000000bb" }, ` in Rex session "fake"`],
+	["on another Rex server", { endpoint: "unix:///fake/other/server.sock" }, ` on Rex server ${FAKE_REX_SERVER}`],
+])("a Pi %s is told where another Pi's inspector is", async (_case, whoami, suffix) => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const env = { REX_BLOCK: h.rex.startPi("pi 2") };
+	const other = createHarness(() => h.root, {
+		rex: h.rex,
+		env,
+		runner: async (binary, args) => {
+			const answer = await h.rex.runner(binary, args);
+			return args.includes("whoami") ? { ...answer, stdout: JSON.stringify({ ...JSON.parse(answer.stdout), ...whoami }) } : answer;
+		},
+	});
+	await other.startSession();
+
+	expect(text(await other.plugin().status!(other.context()))).toStartWith(
+		`Rex inspector ${h.rex.blockId(RUN)} is open for async run run-0001, in another Pi's Bottom pane${suffix}.\n`,
+	);
 });
