@@ -323,6 +323,12 @@ export function createFakeRex() {
 			windows.push({ id: id("window"), label, layers: [tiledLayer({ block_id: block.id })], focused: block.id });
 			revision++;
 		},
+		/** The user drags a block under another block, splitting that block's pane in half. */
+		moveBelow(blockId: string, anchorId: string) {
+			detach(existing(blockId));
+			insertBeside(existing(anchorId), blockId, { direction: "vertical", side: "after", ratio: 0.5 }, id("split"));
+			revision++;
+		},
 		/** The user moves a block with Rex's Move Pane to New Tab. */
 		moveToNewTab(blockId: string) {
 			detach(existing(blockId));

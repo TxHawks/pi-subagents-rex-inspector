@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createHarness, text, useTempRoots } from "../test/harness.ts";
+import { createHarness, PARENT_BLOCK, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
 
@@ -117,4 +117,17 @@ test("with Placement tab, a Waiting inspector asked for again still swaps into t
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0001" });
 	expect(h.rex.floatingWindows()).toMatchObject([{ pane: CHILD_0, minimized: true }]);
 	expect(h.rex.tabs()[1]).toEqual({ label: "child · child 1", panes: CHILD_1 });
+});
+
+test("status says an inspector the user dragged into the Parent Pi's tab, outside the Bottom pane, is in the Parent Pi's tab", async () => {
+	const h = createHarness(tempRoot, { settings: TAB });
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const runBlock = h.rex.blockId("pi-inspector-run-0001");
+	h.rex.moveBelow(runBlock, PARENT_BLOCK);
+
+	expect(text(await h.plugin().status!(run))).toStartWith(
+		`Rex inspector ${runBlock} is open for async run run-0001, in the Parent Pi's tab.\n`,
+	);
 });
