@@ -181,3 +181,18 @@ test("an inspector focused at its deadline stays, and closes once it has been un
 	expect(h.rex.parentTab()).toBe("pi");
 	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
 });
+
+test("an inspector the user left with Ctrl-C closes at once, even with lingerSeconds \"never\", and the Waiting inspector swaps back", async () => {
+	const h = createHarness(tempRoot, { settings: { piSubagentsRexInspector: { lingerSeconds: "never" } } });
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child, h.launch(child), { focus: true });
+
+	h.rex.exitRunner(h.rex.blockId(`${RUN}-child-0`), -1, "signal: interrupt");
+	await h.advance(2_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toEqual([]);
+	expect(existsSync(bindingOf(child.target.asyncDir, 0))).toBe(false);
+});

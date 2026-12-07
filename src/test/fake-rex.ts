@@ -21,7 +21,7 @@ interface FakeBlock {
 	keepOpen: boolean;
 	pid: number;
 	/** How its program exited, once it has; the block stays open (keep-open). */
-	lastExit?: { exit_code: number };
+	lastExit?: { exit_code: number; error?: string };
 }
 
 interface FakeLayer {
@@ -340,9 +340,12 @@ export function createFakeRex() {
 		failNext(call: string, message: string) {
 			nextFailure = { call, message };
 		},
-		/** A block's program exits with `exitCode`, and the block stays open. */
-		exitRunner(blockId: string, exitCode: number) {
-			blocks.get(existing(blockId))!.lastExit = { exit_code: exitCode };
+		/**
+		 * A block's program exits with `exitCode`, and the block stays open. A program killed by a
+		 * signal, as by Ctrl-C, exits with -1 and an `error` such as `signal: interrupt`.
+		 */
+		exitRunner(blockId: string, exitCode: number, error?: string) {
+			blocks.get(existing(blockId))!.lastExit = { exit_code: exitCode, ...(error === undefined ? {} : { error }) };
 		},
 		/** Rex restarts a block with a shell in it: the block stays, running another program. */
 		restartWithShell(blockId: string) {
