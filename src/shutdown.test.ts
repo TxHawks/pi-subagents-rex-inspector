@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { createFakeRex } from "./test/fake-rex.ts";
 import { createHarness, useTempRoots } from "./test/harness.ts";
 
 const tempRoot = useTempRoots();
@@ -50,4 +51,37 @@ test("quitting Pi leaves a stale pane open where it is and removes its binding",
 	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: true }]);
 	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
 	expect(existsSync(h.stateFile)).toBe(false);
+});
+
+test("quitting Pi after its pane was closed still closes its inspectors", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const [run, child0] = [h.context(), h.context({ index: 0 })];
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child0, h.launch(child0), {});
+	h.rex.closeBlock(h.env.REX_BLOCK!);
+
+	await h.shutdownSession("quit");
+	for (const label of [RUN, CHILD_0]) expect(() => h.rex.blockId(label)).toThrow();
+	expect(existsSync(bindingOf(child0.target.asyncDir, 0))).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
+});
+
+test("quitting Pi gives up on its inspectors after 5 s when Rex doesn't answer", async () => {
+	const rex = createFakeRex();
+	const h = createHarness(tempRoot, {
+		rex,
+		runner: (binary, args) => args.includes("close") ? new Promise(() => {}) : rex.runner(binary, args),
+	});
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+
+	let finished = false;
+	const quitting = h.shutdownSession("quit").then(() => { finished = true; });
+	await h.advance(4_999);
+	expect(finished).toBe(false);
+	await h.advance(1);
+	await quitting;
+	expect(finished).toBe(true);
 });
