@@ -213,7 +213,8 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 							+ (swapped.nowWaiting ? ` ${inspectorName(swapped.nowWaiting)} is now waiting.` : ""));
 					}
 					const where = await describeWhere(rex, existing, parent);
-					return result(`Rex inspector ${existing.blockId} for ${targetName(target)} is already open, ${where}${focused}.`);
+					const staysThere = existing.parentBlockId === parent ? "" : "; it stays there";
+					return result(`Rex inspector ${existing.blockId} for ${targetName(target)} is already open, ${where}${focused}${staysThere}.`);
 				}
 				// Gone or Stale: forget the binding. An exited inspector closes, or is replaced in place, under the lock below.
 				if (found?.state !== "exited") await forget(existing, path);

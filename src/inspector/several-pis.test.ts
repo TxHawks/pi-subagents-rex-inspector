@@ -76,3 +76,35 @@ test("closing an inspector in another Pi's Bottom pane swaps that Pi's previous 
 	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: h.rex.blockId(RUN), binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");
 });
+
+test("asking for another Pi's Waiting inspector leaves it there, focusing it only when asked", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child, h.launch(child), {});
+	const runBlock = h.rex.blockId(RUN);
+	const other = anotherPi(h);
+	await other.startSession();
+	const asked = other.context();
+
+	await other.advance(5_000);
+	const again = await other.plugin().open(asked, other.launch(asked), {});
+	expect(text(again)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, waiting in another Pi's minimized Floating window; it stays there.`);
+	expect(h.rex.focused()).toBe("pi");
+	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ parentBlockId: h.env.REX_BLOCK, lastRequestedAt: "2026-12-07T12:00:05.000Z" });
+
+	await other.advance(5_000);
+	const focused = await other.plugin().open(asked, other.launch(asked), { focus: true });
+	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in another Pi's Floating window; focused it; it stays there.`);
+	expect(h.rex.focused()).toBe(RUN);
+	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({
+		lastRequestedAt: "2026-12-07T12:00:10.000Z",
+		lastFocusedAt: "2026-12-07T12:00:10.000Z",
+	});
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
+	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: false }]);
+	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");
+	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: h.rex.blockId(CHILD_0) }, waiting: [{ blockId: runBlock }] });
+});
