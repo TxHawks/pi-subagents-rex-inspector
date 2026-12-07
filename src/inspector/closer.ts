@@ -1,7 +1,7 @@
 // The closer: a Parent Pi's poll that closes its inspectors once they've Lingered after their
 // run or child is Finished, or after their runner crashed, unless the focus rule postpones it.
-// One the user left with Ctrl-C or Ctrl-D closes at once. Completion comes only from the run's
-// `status.json`, whoever started it.
+// One the user left with Ctrl-C or Ctrl-D closes at once. Whether a target is Finished comes
+// only from its run's `status.json`, whoever started the run.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Clock } from "../clock.ts";
@@ -13,10 +13,10 @@ import type { StateEntry } from "./parent-state.ts";
 /** How often the closer checks its Parent Pi's inspectors. */
 export const CLOSER_POLL_MS = 2_000;
 
-/** pi-subagents' terminal run states (`isTerminalState`). */
-const TERMINAL_RUN_STATES = ["complete", "failed", "partial", "paused", "stopped", "rejected"];
-/** The `steps[N].status` values of a child that's done. */
-const FINISHED_CHILD_STATUSES = ["complete", "completed", ...TERMINAL_RUN_STATES.slice(1)];
+/** The run states pi-subagents counts as Finished (its `isTerminalState`). */
+const FINISHED_RUN_STATES = ["complete", "failed", "partial", "paused", "stopped", "rejected"];
+/** The `steps[N].status` values of a Finished child. */
+const FINISHED_CHILD_STATUSES = ["complete", "completed", ...FINISHED_RUN_STATES.slice(1)];
 
 /**
  * Whether a binding's target is Finished, from its run's `status.json`, and since when if the
@@ -41,7 +41,7 @@ function readTargetFinish(binding: InspectorBinding): TargetFinish {
 	}
 	if (typeof status !== "object" || status === null) return { state: "unreadable" };
 	if (status.runId !== binding.runId) return { state: "finished" };
-	const runFinished = TERMINAL_RUN_STATES.includes(status.state);
+	const runFinished = FINISHED_RUN_STATES.includes(status.state);
 	const step = binding.childIndex === undefined || !Array.isArray(status.steps) ? undefined : status.steps[binding.childIndex];
 	const childFinished = binding.childIndex !== undefined && FINISHED_CHILD_STATUSES.includes(step?.status);
 	if (!runFinished && !childFinished) return { state: "unfinished" };
