@@ -67,3 +67,23 @@ test("closing a stale inspector removes its binding and leaves the pane open", a
 	expect(h.plugin().owns(run)).toBe(false);
 	expect(existsSync(h.stateFile)).toBe(false);
 });
+
+test("an inspector Rex can't check is an error for open, status and close, which keep its binding and open nothing", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const binding = readJson(bindingOf(run.target.asyncDir));
+	const timedOut = "Rex inspector error (TIMEOUT): rex: request timed out after 3s";
+
+	for (const ask of [() => h.plugin().open(run, h.launch(run), {}), () => h.plugin().status!(run), () => h.plugin().close!(run)]) {
+		h.rex.failNext("process", "rex: request timed out after 3s");
+		const result = await ask();
+		expect(result.isError).toBe(true);
+		expect(text(result)).toBe(timedOut);
+	}
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toEqual([]);
+	expect(readJson(bindingOf(run.target.asyncDir))).toEqual(binding);
+	expect(readJson(h.stateFile).bottom.blockId).toBe(binding.blockId);
+});
