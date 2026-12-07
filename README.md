@@ -10,6 +10,15 @@ A Pi package that registers a `rex` inspector plugin with pi-subagents, so pi-su
 - Requires pi-subagents 0.90.0 or later.
 - Rex, with its `rex` executable in `$REX_BIN_DIR` or on `PATH`.
 
+## Install
+
+```sh
+pi install npm:pi-subagents
+pi install npm:pi-subagents-rex-inspector
+```
+
+Add `-l` to install it for the current project only. Without pi-subagents 0.90.0 or later, the package registers nothing and does nothing.
+
 ## Placement
 
 The `placement` setting decides where a new inspector opens, for Run inspectors and Child inspectors alike. It applies only to inspectors opened after it changes; existing ones stay where they are.
