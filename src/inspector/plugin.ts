@@ -252,9 +252,14 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		const path = bindingPath(target.asyncDir, target.index);
 		try {
 			const rex = rexFor(ctx);
-			if ((await checkBinding(rex, binding)).state === "gone") {
+			const found = await checkBinding(rex, binding);
+			if (found.state === "gone") {
 				await forget(binding, path);
 				return result(`Rex inspector ${binding.blockId} for ${targetName(target)} was already closed; removed its binding.`);
+			}
+			if (found.state === "stale") {
+				await forget(binding, path);
+				return result(`Rex pane ${binding.blockId} no longer runs the inspector for ${targetName(target)}; removed the stale binding and left the pane open.`);
 			}
 			const address = { server: binding.server, session: binding.blockId };
 			const closed = await changeParentState(binding.parentBlockId, rex, address,

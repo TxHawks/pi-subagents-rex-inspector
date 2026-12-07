@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHarness, text, useTempRoots } from "../test/harness.ts";
 
@@ -48,4 +48,22 @@ test("a pane Rex restarted with a shell is reported stale, left open, and a fres
 		direction: "vertical", ratio: 0.6, before: { direction: "vertical", ratio: 0.6, before: "pi", after: RUN }, after: RUN,
 	});
 	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+});
+
+test("closing a stale inspector removes its binding and leaves the pane open", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const staleBlock = h.rex.blockId(RUN);
+	h.rex.restartWithShell(staleBlock);
+
+	const closed = await h.plugin().close!(run);
+	expect(closed.isError).toBeUndefined();
+	expect(text(closed)).toBe(
+		`Rex pane ${staleBlock} no longer runs the inspector for async run run-0001; removed the stale binding and left the pane open.`,
+	);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.plugin().owns(run)).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
 });
