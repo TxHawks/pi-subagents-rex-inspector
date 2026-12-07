@@ -20,6 +20,8 @@ interface FakeBlock {
 	cwd?: string;
 	keepOpen: boolean;
 	pid: number;
+	/** How its program exited, once it has; the block stays open (keep-open). */
+	lastExit?: { exit_code: number };
 }
 
 interface FakeLayer {
@@ -251,7 +253,7 @@ export function createFakeRex() {
 		if (verb === "block" && more[0] === "call" && more.at(-1) === "process") {
 			const block = blocks.get(more[more.indexOf("-b") + 1]!);
 			if (!block) return fail(3, `block target "${more[more.indexOf("-b") + 1]}" not found`);
-			return ok({ last_exit: null, child: { pid: block.pid, name: "node" } });
+			return ok({ last_exit: block.lastExit ?? null, child: { pid: block.pid, name: "node" } });
 		}
 		if (verb === "block" && more[0] === "close") {
 			return closeBlock(more[1]!) ? ok() : fail(3, `block target "${more[1]}" not found`);
@@ -309,6 +311,10 @@ export function createFakeRex() {
 		/** The next call of one kind (an API method such as `session.view`, or `process`) fails with `message`. */
 		failNext(call: string, message: string) {
 			nextFailure = { call, message };
+		},
+		/** A block's program exits with `exitCode`, and the block stays open. */
+		exitRunner(blockId: string, exitCode: number) {
+			blocks.get(existing(blockId))!.lastExit = { exit_code: exitCode };
 		},
 		/** Rex restarts a block with a shell in it: the block stays, running another program. */
 		restartWithShell(blockId: string) {

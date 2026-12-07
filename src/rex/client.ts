@@ -29,6 +29,8 @@ export interface RexAddress {
 
 export interface BlockProcess {
 	pid?: number;
+	/** Set once the block's program has exited; a keep-open block stays open after that. */
+	lastExit?: { exitCode: number };
 }
 
 function failure(result: CommandResult): RexError {
@@ -117,8 +119,13 @@ export function createRexClient(binary: string, runner: Runner) {
 		async blockProcess(address: RexAddress, blockId: string): Promise<BlockProcess> {
 			const data = await run(["block", "call", "-s", address.session, "-b", blockId, "process"], address.server) as {
 				child?: { pid?: unknown };
+				last_exit?: { exit_code?: unknown } | null;
 			};
-			return { pid: typeof data.child?.pid === "number" ? data.child.pid : undefined };
+			const exitCode = data.last_exit?.exit_code;
+			return {
+				pid: typeof data.child?.pid === "number" ? data.child.pid : undefined,
+				...(typeof exitCode === "number" ? { lastExit: { exitCode } } : {}),
+			};
 		},
 		async closeBlock(address: RexAddress, blockId: string): Promise<void> {
 			await run(["block", "close", blockId, "-s", address.session], address.server);
