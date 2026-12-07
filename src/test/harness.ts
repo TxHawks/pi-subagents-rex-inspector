@@ -167,14 +167,16 @@ export function createHarness(makeRoot: () => string, options: {
 			return plugin;
 		},
 		/** An inspector context for a run under this test's root, as pi-subagents builds it. */
-		context(target: { runId?: string; index?: number; env?: NodeJS.ProcessEnv } = {}): InspectorContext {
+		context(target: { runId?: string; index?: number; steps?: unknown[]; env?: NodeJS.ProcessEnv } = {}): InspectorContext {
 			const runId = target.runId ?? "run-0001";
 			const asyncDir = join(root, "runs", runId);
 			mkdirSync(asyncDir, { recursive: true });
 			return {
 				cwd: root,
 				env: target.env ?? env,
-				target: { runId, asyncDir, index: target.index, status: { state: "running", cwd: join(root, "project") } },
+				target: { runId, asyncDir, index: target.index, status: {
+					state: "running", cwd: join(root, "project"), ...(target.steps ? { steps: target.steps } : {}),
+				} },
 			};
 		},
 		/** The inspector runner launch pi-subagents passes to `open`. */

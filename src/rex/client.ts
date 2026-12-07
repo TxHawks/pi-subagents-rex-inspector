@@ -95,6 +95,23 @@ export function createRexClient(binary: string, runner: Runner) {
 			}
 			return { layerId: data.layer_id, blockId };
 		},
+		/** Opens a new tab, at the end of the tab order, and returns its window and block ids. */
+		async newWindow(address: RexAddress, params: {
+			window_label: string;
+			layout: object;
+			focus: boolean;
+		}): Promise<{ windowId: string; blockId: string }> {
+			const data = await api(address, "session.new_window", params);
+			const blockId = Array.isArray(data.block_ids) ? data.block_ids[0] : undefined;
+			if (typeof data.window_id !== "string" || typeof blockId !== "string") {
+				throw new RexError("VALIDATION_ERROR", "session.new_window returned no window or block id");
+			}
+			return { windowId: data.window_id, blockId };
+		},
+		/** Moves a tab to just before another tab in the tab order. */
+		async moveWindow(address: RexAddress, windowId: string, beforeWindowId: string): Promise<void> {
+			await api(address, "session.move_window", { window_id: windowId, before_window_id: beforeWindowId });
+		},
 		/** Swaps two blocks' places, keeping every split size. */
 		async swapBlocks(address: RexAddress, blockId: string, otherBlockId: string): Promise<void> {
 			await api(address, "session.swap_blocks", { block_id: blockId, other_block_id: otherBlockId });

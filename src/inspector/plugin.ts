@@ -9,6 +9,7 @@ import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, read
 import { type BottomPaneSpot, closeInspectorBlock, openInBottomPane, replaceInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
 import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
 import type { InspectorSettings } from "./settings.ts";
+import { INSPECTOR_BLOCK_LABEL_PREFIX, openInTab, tabLabel } from "./tab.ts";
 import type { InspectorContext, InspectorLaunch, InspectorParams, InspectorPlugin, InspectorResult } from "./types.ts";
 
 export interface InspectorDeps {
@@ -63,7 +64,7 @@ function targetKey(target: Target): string {
 }
 
 const blockLabel = (target: Target) =>
-	`pi-inspector-${target.runId}${target.index === undefined ? "" : `-child-${target.index}`}`;
+	`${INSPECTOR_BLOCK_LABEL_PREFIX}${target.runId}${target.index === undefined ? "" : `-child-${target.index}`}`;
 
 /** The block layout every inspector opens with: pi-subagents' inspector runner, kept open after it exits. */
 const inspectorLayout = (ctx: InspectorContext, launch: InspectorLaunch) => ({
@@ -216,13 +217,17 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 			const exited = found?.state === "exited" ? existing : undefined;
 
 			const address = { session: parent };
-			const { blockId, nowWaiting } = await changeParentState(parent, rex, address, async (state, spot) => {
+			const tab = deps.settings().placement === "tab" ? tabLabel(target) : undefined;
+			const { blockId, nowWaiting, inPlace } = await changeParentState(parent, rex, address, async (state, spot) => {
 				const opening = { binding: path, layout: inspectorLayout(ctx, launch), focus };
+				// An exited inspector in this Pi's Bottom pane is replaced there, whatever the Placement.
 				const inPlace = exited !== undefined && state.bottom?.blockId === exited.blockId;
 				if (exited && !inPlace) await closeInspectorBlock(spot, state, exited.blockId);
 				const placed: { blockId: string; nowWaiting?: StateEntry } = inPlace
 					? await replaceInBottomPane(spot, state, exited.blockId, opening)
-					: await openInBottomPane(spot, state, { ...opening, ratio: bottomPaneRatio() });
+					: tab === undefined
+						? await openInBottomPane(spot, state, { ...opening, ratio: bottomPaneRatio() })
+						: await openInTab(spot, state, { ...opening, label: tab });
 				const runnerPid = await rex.blockProcess(address, placed.blockId).then((process) => process.pid, () => undefined);
 				writeBinding(path, {
 					schemaVersion: 1,
@@ -241,9 +246,10 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 					...(focus ? { lastFocusedAt: requestedAt } : {}),
 					lastRequestedAt: requestedAt,
 				});
-				return placed;
+				return { ...placed, inPlace };
 			});
-			return result(`Opened read-only Rex inspector ${blockId} for ${targetName(target)} in the Bottom pane. `
+			const where = inPlace || tab === undefined ? "in the Bottom pane" : `in ${focus ? "" : "background "}tab "${tab}"`;
+			return result(`Opened read-only Rex inspector ${blockId} for ${targetName(target)} ${where}. `
 				+ (nowWaiting ? `${inspectorName(nowWaiting)} is now waiting in a minimized Floating window. ` : "")
 				+ (exited ? "Replaced an inspector that had exited. " : "")
 				+ (found?.state === "stale" ? "The old pane no longer ran the inspector and was left open. " : "")
