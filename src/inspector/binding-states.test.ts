@@ -24,3 +24,28 @@ test("an inspector whose runner pid Rex couldn't report opens without one in its
 	expect(binding.runnerPid).toBeUndefined();
 	expect(text(result)).toStartWith("Opened read-only Rex inspector");
 });
+
+test("a pane Rex restarted with a shell is reported stale, left open, and a fresh inspector opens", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const staleBlock = h.rex.blockId(RUN);
+	h.rex.restartWithShell(staleBlock);
+
+	const status = await h.plugin().status!(run);
+	expect(status.isError).toBeUndefined();
+	expect(text(status)).toStartWith(
+		`Rex pane ${staleBlock} for async run run-0001 no longer runs the inspector (Rex probably restarted); the binding is stale.\n`,
+	);
+
+	const result = await h.plugin().open(run, h.launch(run), {});
+	const freshBlock = readJson(bindingOf(run.target.asyncDir)).blockId;
+	expect(freshBlock).not.toBe(staleBlock);
+	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
+		+ "The old pane no longer ran the inspector and was left open. Closing it does not stop the run.\n");
+	expect(h.rex.parentTab()).toEqual({
+		direction: "vertical", ratio: 0.6, before: { direction: "vertical", ratio: 0.6, before: "pi", after: RUN }, after: RUN,
+	});
+	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+});

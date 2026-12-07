@@ -2,7 +2,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import type { Clock } from "../clock.ts";
 import { createKeyedQueue } from "../keyed-queue.ts";
 import { acquireLock } from "../lock-directory.ts";
-import { createRexClient, type RexAddress, type RexClient, RexError, type Runner } from "../rex/client.ts";
+import { type BlockProcess, createRexClient, type RexAddress, type RexClient, RexError, type Runner } from "../rex/client.ts";
 import { findRex } from "../rex/lookup.ts";
 import { locateBlock } from "../rex/view.ts";
 import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, readBindingFile, writeBinding } from "./binding.ts";
@@ -21,6 +21,9 @@ export interface InspectorDeps {
 }
 
 type Target = InspectorContext["target"];
+
+/** What a binding's block is doing. A binding whose state Rex can't tell is Unknown: the check throws. */
+type BindingState = { state: "alive" } | { state: "gone" } | { state: "stale" };
 
 /** How long a change waits for another process to release a Parent Pi's lock. */
 const PARENT_LOCK_WAIT_MS = 10_000;
@@ -128,17 +131,22 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		return value;
 	});
 
-	/** True while the binding's block exists; false once Rex says it's gone. */
-	const isAlive = async (rex: RexClient, binding: InspectorBinding): Promise<boolean> => {
+	/**
+	 * What the binding's block is doing, from one `process` call. Throws when Rex can't
+	 * answer: the binding's state is then unknown.
+	 */
+	const checkBinding = async (rex: RexClient, binding: InspectorBinding): Promise<BindingState> => {
+		let process: BlockProcess;
 		try {
-			await rex.blockProcess({ server: binding.server, session: binding.blockId }, binding.blockId);
-			return true;
+			process = await rex.blockProcess({ server: binding.server, session: binding.blockId }, binding.blockId);
 		} catch (error) {
 			const gone = error instanceof RexError
 				&& (error.code === "NOT_FOUND" || (error.code === "REX_UNAVAILABLE" && error.exitCode === 4));
-			if (gone) return false;
+			if (gone) return { state: "gone" };
 			throw error;
 		}
+		if (binding.runnerPid !== undefined && process.pid !== undefined && process.pid !== binding.runnerPid) return { state: "stale" };
+		return { state: "alive" };
 	};
 
 	/**
@@ -183,8 +191,9 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 			const requestedAt = now();
 
 			const existing = readBinding(target);
+			const found = existing && await checkBinding(rex, existing);
 			if (existing) {
-				if (await isAlive(rex, existing)) {
+				if (found?.state === "alive") {
 					const address = { server: existing.server, session: existing.blockId };
 					const swapped = existing.parentBlockId !== parent ? undefined : await changeParentState(parent, rex, address, async (state, spot) => {
 						const waiting = state.waiting.find((entry) => entry.blockId === existing.blockId);
@@ -228,6 +237,7 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 			});
 			return result(`Opened read-only Rex inspector ${blockId} for ${targetName(target)} in the Bottom pane. `
 				+ (nowWaiting ? `${inspectorName(nowWaiting)} is now waiting in a minimized Floating window. ` : "")
+				+ (found?.state === "stale" ? "The old pane no longer ran the inspector and was left open. " : "")
 				+ `Closing it does not stop the run.\n${controls(target, launch)}`);
 		} catch (error) {
 			return errorResult(error);
@@ -242,7 +252,7 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		const path = bindingPath(target.asyncDir, target.index);
 		try {
 			const rex = rexFor(ctx);
-			if (!(await isAlive(rex, binding))) {
+			if ((await checkBinding(rex, binding)).state === "gone") {
 				await forget(binding, path);
 				return result(`Rex inspector ${binding.blockId} for ${targetName(target)} was already closed; removed its binding.`);
 			}
@@ -272,9 +282,12 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 			const path = bindingPath(target.asyncDir, target.index);
 			try {
 				const rex = rexFor(ctx);
-				const line = await isAlive(rex, binding)
+				const found = await checkBinding(rex, binding);
+				const line = found.state === "alive"
 					? `Rex inspector ${binding.blockId} is open for ${targetName(target)}, ${await describeWhere(rex, binding)}.`
-					: `Rex inspector ${binding.blockId} for ${targetName(target)} no longer exists.`;
+					: found.state === "stale"
+						? `Rex pane ${binding.blockId} for ${targetName(target)} no longer runs the inspector (Rex probably restarted); the binding is stale.`
+						: `Rex inspector ${binding.blockId} for ${targetName(target)} no longer exists.`;
 				return result(`${line}\nRun state: ${target.status.state}\nBinding: ${path}`);
 			} catch (error) {
 				return errorResult(error);

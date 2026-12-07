@@ -310,6 +310,10 @@ export function createFakeRex() {
 		failNext(call: string, message: string) {
 			nextFailure = { call, message };
 		},
+		/** Rex restarts a block with a shell in it: the block stays, running another program. */
+		restartWithShell(blockId: string) {
+			blocks.get(existing(blockId))!.pid = 4000 + ++nextId;
+		},
 		/** The user moves a block with Rex's Move Pane to New Tab. */
 		moveToNewTab(blockId: string) {
 			detach(existing(blockId));
