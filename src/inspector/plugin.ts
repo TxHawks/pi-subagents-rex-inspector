@@ -1,12 +1,13 @@
-import { realpathSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import type { Clock } from "../clock.ts";
 import { createKeyedQueue } from "../keyed-queue.ts";
+import { acquireLock } from "../lock-directory.ts";
 import { createRexClient, type RexAddress, type RexClient, RexError, type Runner } from "../rex/client.ts";
 import { findRex } from "../rex/lookup.ts";
 import { locateBlock } from "../rex/view.ts";
 import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, readBindingFile, writeBinding } from "./binding.ts";
 import { type BottomPaneSpot, closeInspectorBlock, openInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
-import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, withoutBlock, writeParentState } from "./parent-state.ts";
+import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
 import type { InspectorSettings } from "./settings.ts";
 import type { InspectorContext, InspectorLaunch, InspectorParams, InspectorPlugin, InspectorResult } from "./types.ts";
 
@@ -20,6 +21,9 @@ export interface InspectorDeps {
 }
 
 type Target = InspectorContext["target"];
+
+/** How long a change waits for another process to release a Parent Pi's lock. */
+const PARENT_LOCK_WAIT_MS = 10_000;
 
 function result(text: string): InspectorResult {
 	return { content: [{ type: "text", text }], details: { mode: "management", results: [] } };
@@ -90,24 +94,39 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 	const parentStatePath = (parentBlockId: string) => stateFilePath(deps.stateRoot, parentBlockId);
 
 	/**
+	 * Runs `action` holding the Parent Pi's queue in this process and its lock across
+	 * processes, so its state changes one at a time. The state file is written only in here.
+	 */
+	const withParentLock = <T>(parentBlockId: string, action: (statePath: string) => Promise<T>): Promise<T> =>
+		parentQueue.run(parentBlockId, async () => {
+			mkdirSync(deps.stateRoot, { recursive: true, mode: 0o700 });
+			const release = await acquireLock(stateLockPath(deps.stateRoot, parentBlockId), deps.clock, PARENT_LOCK_WAIT_MS);
+			if (!release) {
+				throw new Error(`another Pi kept the Parent Pi ${parentBlockId}'s inspectors locked for ${PARENT_LOCK_WAIT_MS / 1000} s; try again.`);
+			}
+			try {
+				return await action(stateFilePath(deps.stateRoot, parentBlockId));
+			} finally {
+				release();
+			}
+		});
+
+	/**
 	 * Runs `change` on a Parent Pi's state, checked live against Rex through `address` (any
 	 * block in the Parent Pi's session), then saves what `change` left in it.
 	 */
-	const changeParentState = async <T>(
+	const changeParentState = <T>(
 		parentBlockId: string,
 		rex: RexClient,
 		address: RexAddress,
 		change: (state: ParentState, spot: BottomPaneSpot) => Promise<T>,
-	): Promise<T> => {
-		return parentQueue.run(parentBlockId, async () => {
-			const path = parentStatePath(parentBlockId);
-			const view = await rex.view(address);
-			const state = checkParentState(readParentState(path), view, parentBlockId);
-			const value = await change(state, { rex, address, view, parentBlockId });
-			writeParentState(path, state);
-			return value;
-		});
-	};
+	): Promise<T> => withParentLock(parentBlockId, async (statePath) => {
+		const view = await rex.view(address);
+		const state = checkParentState(readParentState(statePath), view, parentBlockId);
+		const value = await change(state, { rex, address, view, parentBlockId });
+		writeParentState(statePath, state);
+		return value;
+	});
 
 	/** True while the binding's block exists; false once Rex says it's gone. */
 	const isAlive = async (rex: RexClient, binding: InspectorBinding): Promise<boolean> => {
@@ -122,11 +141,15 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		}
 	};
 
-	/** Deletes the binding if it still names its block, and drops the block from its Parent Pi's state. */
-	const forget = (binding: InspectorBinding, path: string) => {
+	/**
+	 * Deletes the binding of a block Rex says is gone if it still names that block, and drops
+	 * the block from its Parent Pi's state. The block is gone, so there is nothing to check in Rex.
+	 */
+	const forget = async (binding: InspectorBinding, path: string) => {
 		deleteBindingFor(path, binding.blockId);
-		const statePath = parentStatePath(binding.parentBlockId);
-		writeParentState(statePath, withoutBlock(readParentState(statePath), binding.blockId));
+		await withParentLock(binding.parentBlockId, async (statePath) => {
+			writeParentState(statePath, withoutBlock(readParentState(statePath), binding.blockId));
+		});
 	};
 
 	/** Where the inspector is now, read live from Rex. */
@@ -177,7 +200,7 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 					const where = await describeWhere(rex, existing);
 					return result(`Rex inspector ${existing.blockId} for ${targetName(target)} is already open, ${where}${focused}.`);
 				}
-				forget(existing, path);
+				await forget(existing, path);
 			}
 
 			const address = { session: parent };
@@ -218,7 +241,7 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		try {
 			const rex = rexFor(ctx);
 			if (!(await isAlive(rex, binding))) {
-				forget(binding, path);
+				await forget(binding, path);
 				return result(`Rex inspector ${binding.blockId} for ${targetName(target)} was already closed; removed its binding.`);
 			}
 			const address = { server: binding.server, session: binding.blockId };

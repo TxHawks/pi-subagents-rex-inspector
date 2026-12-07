@@ -22,6 +22,11 @@ export function stateFilePath(stateRoot: string, parentBlockId: string): string 
 	return join(stateRoot, `${parentBlockId.replace(/^block:/, "")}.json`);
 }
 
+/** The lock directory, next to the state file, that serializes changes to it across processes. */
+export function stateLockPath(stateRoot: string, parentBlockId: string): string {
+	return join(stateRoot, `${parentBlockId.replace(/^block:/, "")}.lock`);
+}
+
 const isEntry = (value: unknown): value is StateEntry =>
 	typeof value === "object" && value !== null
 	&& typeof (value as StateEntry).blockId === "string" && typeof (value as StateEntry).binding === "string";

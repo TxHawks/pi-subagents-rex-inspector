@@ -50,9 +50,10 @@ export function createFakeClock(start = Date.parse("2026-12-07T12:00:00.000Z")) 
 	};
 	return {
 		clock,
-		/** Moves time forward, firing due timers in order and letting their promise chains settle. */
+		/** Lets pending work reach its timers, then moves time forward, firing due timers in order and letting their promise chains settle. */
 		async advance(ms: number) {
 			const end = now + ms;
+			await settle();
 			while (true) {
 				const [id, timer] = [...timers].filter(([, timer]) => timer.at <= end)
 					.sort(([a, x], [b, y]) => x.at - y.at || a - b)[0] ?? [];
@@ -156,6 +157,8 @@ export function createHarness(makeRoot: () => string, options: {
 		advance: time.advance,
 		/** The Parent Pi's state file for `REX_BLOCK`. */
 		stateFile: join(root, "state", `${PARENT_BLOCK.replace(/^block:/, "")}.json`),
+		/** The lock directory serializing changes to that state file across processes. */
+		stateLock: join(root, "state", `${PARENT_BLOCK.replace(/^block:/, "")}.lock`),
 		/** The registered `rex` plugin, as pi-subagents would call it. */
 		plugin(): InspectorPlugin {
 			const plugin = fake.registeredPlugins().find((candidate) => candidate.name === "rex");
