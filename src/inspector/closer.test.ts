@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InspectorContext } from "./types.ts";
 import { bindingOf, createHarness, PARENT_BLOCK, RUN, useTempRoots } from "../test/harness.ts";
@@ -37,6 +37,25 @@ test("a run that's resumed drops its countdown", async () => {
 
 	await h.advance(80_000);
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+});
+
+test("an inspector whose run directory was deleted closes 60 s after the closer noticed, unless Rex restarted its pane", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const [first, second] = [h.context(), h.context({ runId: "run-0002" })];
+	await h.plugin().open(first, h.launch(first), {});
+	await h.plugin().open(second, h.launch(second), {});
+	h.rex.restartWithShell(h.rex.blockId("pi-inspector-run-0002"));
+	for (const run of [first, second]) rmSync(run.target.asyncDir, { recursive: true });
+
+	// The first check, 2 s on, notices.
+	await h.advance(61_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0002" });
+	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: true }]);
+	await h.advance(1_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0002" });
+	expect(h.rex.floatingWindows()).toEqual([]);
+	expect(existsSync(h.stateFile)).toBe(false);
 });
 
 test("a Child inspector in the Bottom pane closes once its child is Finished, and the Waiting Run inspector swaps back", async () => {

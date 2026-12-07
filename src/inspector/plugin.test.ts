@@ -37,7 +37,7 @@ test("the first inspector opens in a new Bottom pane under Pi's pane, leaving fo
 		openedAt: "2026-12-07T12:00:00.000Z",
 		lastRequestedAt: "2026-12-07T12:00:00.000Z",
 	});
-	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId, binding: bindingPath }, waiting: [], others: [] });
+	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId, binding: bindingPath, runnerPid: h.rex.runnerPid(label) }, waiting: [], others: [] });
 });
 
 test("a child inspector asked for with focus opens focused, with its own label and binding", async () => {

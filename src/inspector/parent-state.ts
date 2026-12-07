@@ -3,12 +3,18 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeJsonAtomic } from "../atomic-json.ts";
 import { locateBlock, type SessionView } from "../rex/view.ts";
-import { type InspectorBinding, readBindingFile } from "./binding.ts";
+import { type InspectorBinding, type InspectorBlock, readBindingFile } from "./binding.ts";
 
 export interface StateEntry {
 	blockId: string;
 	/** The entry's binding file path. */
 	binding: string;
+	/**
+	 * The inspector runner's pid, as in the binding; left out if Rex couldn't report it. It
+	 * outlives a binding deleted with its run directory, and tells the block apart from a pane
+	 * Rex restarted.
+	 */
+	runnerPid?: number;
 }
 
 export interface ParentState {
@@ -29,7 +35,8 @@ export function stateLockPath(stateRoot: string, parentBlockId: string): string 
 
 const isEntry = (value: unknown): value is StateEntry =>
 	typeof value === "object" && value !== null
-	&& typeof (value as StateEntry).blockId === "string" && typeof (value as StateEntry).binding === "string";
+	&& typeof (value as StateEntry).blockId === "string" && typeof (value as StateEntry).binding === "string"
+	&& ((value as StateEntry).runnerPid === undefined || Number.isInteger((value as StateEntry).runnerPid));
 
 export function readParentState(path: string): ParentState {
 	try {
@@ -42,6 +49,18 @@ export function readParentState(path: string): ParentState {
 	} catch {
 		return { waiting: [], others: [] };
 	}
+}
+
+/**
+ * An entry's inspector, from its binding re-read: the binding and its block. Once the binding
+ * is gone with its run directory, only the block, by the entry's runner pid. Undefined when
+ * the entry no longer counts: its binding names another block, or it's gone and the entry
+ * has no runner pid to tell its block apart from a pane Rex restarted.
+ */
+export function inspectorOf(entry: StateEntry): { binding?: InspectorBinding; block: InspectorBlock } | undefined {
+	const binding = readBindingFile(entry.binding);
+	if (binding) return binding.blockId === entry.blockId ? { binding, block: binding } : undefined;
+	return entry.runnerPid === undefined ? undefined : { block: { blockId: entry.blockId, runnerPid: entry.runnerPid } };
 }
 
 /** Every entry: the Bottom pane's, then the Waiting ones, then the others. */
@@ -73,21 +92,22 @@ export function withoutBlock(state: ParentState, blockId: string): ParentState {
  * counts only while it's tiled in the Parent Pi's tab, and a `waiting` entry only while it's
  * in a Floating window there. One anywhere else goes to `others`, and so does one the view
  * doesn't show, such as a block moved to another Rex session. An entry is dropped only when
- * its binding names another block, or `isGone` says its block is gone.
+ * its inspector no longer counts (see `inspectorOf`), or `isGone` says its block is gone.
+ * One whose binding went with its run directory stays, for the closer.
  */
 export async function checkParentState(
 	state: ParentState,
 	view: SessionView,
 	parentBlockId: string,
-	isGone: (binding: InspectorBinding) => Promise<boolean>,
+	isGone: (block: InspectorBlock) => Promise<boolean>,
 ): Promise<ParentState> {
 	const parentWindow = locateBlock(view, parentBlockId)?.window;
 	/** Where the entry's block is: tiled or floating in the Parent Pi's tab, elsewhere, or undefined once the entry is dropped. */
 	const spotOf = async (entry: StateEntry): Promise<"tiled" | "floating" | "elsewhere" | undefined> => {
-		const binding = readBindingFile(entry.binding);
-		if (binding?.blockId !== entry.blockId) return undefined;
+		const inspector = inspectorOf(entry);
+		if (!inspector) return undefined;
 		const spot = locateBlock(view, entry.blockId);
-		if (!spot) return await isGone(binding) ? undefined : "elsewhere";
+		if (!spot) return await isGone(inspector.block) ? undefined : "elsewhere";
 		if (spot.window !== parentWindow) return "elsewhere";
 		return spot.layer.kind === "tiled" ? "tiled" : "floating";
 	};

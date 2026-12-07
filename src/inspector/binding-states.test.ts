@@ -26,7 +26,7 @@ test("a pane Rex restarted with a shell is reported stale, left open, and a fres
 	expect(h.rex.parentTab()).toEqual({
 		direction: "vertical", ratio: 0.6, before: { direction: "vertical", ratio: 0.6, before: "pi", after: RUN }, after: RUN,
 	});
-	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 });
 
 test("closing a stale inspector removes its binding and leaves the pane open", async () => {
@@ -89,7 +89,7 @@ test("an inspector that exited in the Bottom pane is reported, then replaced in 
 	expect(h.rex.floatingWindows()).toEqual([]);
 	expect(h.rex.focused()).toBe("pi");
 	expect(readJson(bindingOf(run.target.asyncDir)).blockId).toBe(freshBlock);
-	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 });
 
 test("an inspector that exited while waiting is closed, and a fresh one opens in the Bottom pane", async () => {
@@ -109,7 +109,7 @@ test("an inspector that exited while waiting is closed, and a fresh one opens in
 		+ "Child inspector run-0001 child 0 is now waiting in a minimized Floating window. Replaced an inspector that had exited. ");
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
 	expect(h.rex.floatingWindows()).toMatchObject([{ pane: CHILD_0, minimized: true }]);
-	expect(readJson(h.stateFile)).toEqual({
+	expect(readJson(h.stateFile)).toMatchObject({
 		bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) },
 		waiting: [{ blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) }],
 		others: [],
@@ -130,5 +130,5 @@ test("asking for an inspector the user closed opens a fresh one in its place", a
 	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. Closing it does not stop the run.\n`);
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
 	expect(readJson(bindingOf(run.target.asyncDir)).blockId).toBe(freshBlock);
-	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 });

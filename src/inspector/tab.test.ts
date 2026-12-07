@@ -27,7 +27,7 @@ test("with Placement tab, an inspector opens in a background tab right after the
 		`Opened read-only Rex inspector ${child1Block} for async run run-0001 child 1 in background tab "scout · find callers". `
 		+ "Closing it does not stop the run.\nControls inside the inspector: type guidance, steer <message>, stop, status.",
 	);
-	expect(readJson(h.stateFile)).toEqual({
+	expect(readJson(h.stateFile)).toMatchObject({
 		waiting: [],
 		others: [
 			{ blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child0.target.asyncDir, 0) },
@@ -78,7 +78,7 @@ test("asking again for an inspector in its tab focuses it there only if asked, a
 		{ label: "pi", panes: { direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 } },
 		{ label: "run run-0001", panes: "pi-inspector-run-0001" },
 	]);
-	expect(readJson(h.stateFile)).toEqual({
+	expect(readJson(h.stateFile)).toMatchObject({
 		bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) },
 		waiting: [],
 		others: [{ blockId: runBlock, binding: bindingOf(run.target.asyncDir) }],

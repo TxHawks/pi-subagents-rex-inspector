@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { createFakeRex } from "./test/fake-rex.ts";
 import { bindingOf, CHILD_0, CHILD_1, createHarness, RUN, useTempRoots } from "./test/harness.ts";
 
@@ -43,6 +43,21 @@ test("quitting Pi leaves a stale pane open where it is and removes its binding",
 	expect(h.rex.parentTab()).toBe("pi");
 	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: true }]);
 	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
+});
+
+test("quitting Pi closes an inspector whose run directory was deleted, unless Rex restarted its pane", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const [first, second] = [h.context(), h.context({ runId: "run-0002" })];
+	await h.plugin().open(first, h.launch(first), {});
+	await h.plugin().open(second, h.launch(second), {});
+	h.rex.restartWithShell(h.rex.blockId("pi-inspector-run-0002"));
+	for (const run of [first, second]) rmSync(run.target.asyncDir, { recursive: true });
+
+	await h.shutdownSession("quit");
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0002" });
+	expect(h.rex.floatingWindows()).toEqual([]);
 	expect(existsSync(h.stateFile)).toBe(false);
 });
 

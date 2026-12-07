@@ -79,7 +79,7 @@ test("closing an inspector in another Pi's Bottom pane swaps that Pi's previous 
 		+ "Run inspector run-0001 swapped back into the Bottom pane.");
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
 	expect(h.rex.floatingWindows()).toEqual([]);
-	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: h.rex.blockId(RUN), binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: h.rex.blockId(RUN), binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");
 });
 
@@ -151,10 +151,10 @@ test("asking for another Pi's exited inspector closes it, swapping that Pi's pre
 		+ "Replaced an inspector that had exited. Closing it does not stop the run.\n");
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
 	expect(h.rex.floatingWindows()).toEqual([]);
-	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) }, waiting: [], others: [] });
+	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) }, waiting: [], others: [] });
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: RUN });
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ parentBlockId: other.env.REX_BLOCK });
-	expect(readJson(other.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+	expect(readJson(other.stateFile)).toMatchObject({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 });
 
 test.each([
@@ -175,7 +175,7 @@ test.each([
 	expect(h.rex.parentTab()).toEqual(firstPiTab);
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: RUN });
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ parentBlockId: other.env.REX_BLOCK });
-	expect(readJson(other.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+	expect(readJson(other.stateFile)).toMatchObject({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 	expect(existsSync(h.stateFile)).toBe(false);
 });
 
