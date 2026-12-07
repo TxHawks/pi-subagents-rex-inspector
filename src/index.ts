@@ -52,6 +52,7 @@ export function createExtension(deps: ExtensionDeps): (pi: ExtensionAPI) => void
 			if (request.result?.ok) registration = request.result.registration;
 			// Only a Pi in a Rex pane whose registration was accepted is a Parent Pi; runner children inherit REX_BLOCK but are never accepted.
 			if (registration && deps.env.REX_BLOCK) startCloser(deps.env, deps.env.REX_BLOCK);
+			else stopCloser();
 
 			if (!ctx.hasUI || !deps.env.REX_BLOCK) return;
 			const { problems } = resolveSettings(deps.env, readNamespace(pi));
