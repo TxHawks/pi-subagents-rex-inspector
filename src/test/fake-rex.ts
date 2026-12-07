@@ -35,7 +35,7 @@ interface FakeLayer {
 interface FakeWindow {
 	id: string;
 	label: string;
-	/** The tiled layer first, then Floating windows back to front. */
+	/** The tiled layer first (gone once its last block has), then Floating windows back to front. */
 	layers: FakeLayer[];
 	focused: string;
 }
@@ -97,16 +97,16 @@ export function createFakeRex() {
 		if (spot?.window !== window || spot.layer.minimized) window.focused = leaves(window.layers[0]!.layout)[0]!;
 	};
 
-	/** Takes a block out of its layer. A Floating window left empty goes away, and so does a tab left empty. */
+	/** Takes a block out of its layer. A layer left empty goes away, and a tab goes once its last block has. */
 	const detach = (blockId: string) => {
 		const spot = locate(blockId);
 		if (!spot) return false;
 		const { window, layer } = spot;
 		const layout = without(layer.layout, blockId);
 		if (layout) layer.layout = layout;
-		else if (layer.kind === "floating") window.layers.splice(window.layers.indexOf(layer), 1);
-		else windows.splice(windows.indexOf(window), 1);
-		if (windows.includes(window)) refocus(window);
+		else window.layers.splice(window.layers.indexOf(layer), 1);
+		if (window.layers.length === 0) windows.splice(windows.indexOf(window), 1);
+		else refocus(window);
 		return true;
 	};
 
