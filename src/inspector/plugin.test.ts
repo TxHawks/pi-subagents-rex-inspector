@@ -39,6 +39,7 @@ test("the first inspector opens in a new Bottom pane under Pi's pane, leaving fo
 		parentBlockId: PARENT_BLOCK,
 		server: FAKE_REX_SERVER,
 		rexVersion: "1.0.2-preview.1",
+		runnerPid: h.rex.runnerPid(label),
 		openedAt: "2026-12-07T12:00:00.000Z",
 		lastRequestedAt: "2026-12-07T12:00:00.000Z",
 	});

@@ -18,6 +18,8 @@ export interface InspectorBinding {
 	parentBlockId: string;
 	server: string;
 	rexVersion: string;
+	/** The inspector runner's pid, from `process` right after the block opened; left out if that call failed. */
+	runnerPid?: number;
 	openedAt: string;
 	lastFocusedAt?: string;
 	lastRequestedAt: string;

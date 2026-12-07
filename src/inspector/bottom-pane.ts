@@ -53,6 +53,29 @@ export async function openInBottomPane(spot: BottomPaneSpot, state: ParentState,
 }
 
 /**
+ * Replaces the Bottom pane's inspector, whose runner exited, with a new inspector block:
+ * it opens in a Floating window, swaps places with the exited one, and that window closes
+ * with the exited inspector in it. Nothing waits, and the Parent Pi doesn't resize.
+ */
+export async function replaceInBottomPane(spot: BottomPaneSpot, state: ParentState, exitedBlockId: string, open: {
+	binding: string;
+	layout: object;
+	focus: boolean;
+}): Promise<{ blockId: string }> {
+	const { rex, address, view, parentBlockId } = spot;
+	const parentWindow = locateBlock(view, parentBlockId)?.window;
+	if (!parentWindow) throw new RexError("NOT_FOUND", `the Parent Pi's block ${parentBlockId} is not in any window`);
+	const { blockId } = await rex.newLayer(address, {
+		window_id: parentWindow.window_id, bounds: WAITING_BOUNDS, layout: open.layout, focus: false,
+	});
+	await rex.swapBlocks(address, blockId, exitedBlockId);
+	await rex.closeBlock(address, exitedBlockId);
+	state.bottom = { blockId, binding: open.binding };
+	if (open.focus) await rex.focusBlock(address, blockId);
+	return { blockId };
+}
+
+/**
  * Brings a Waiting inspector, minimized or restored, back into the Bottom pane. It swaps
  * places with the Bottom pane's inspector, which then waits in its Floating window, minimized.
  * Without a Bottom pane, it moves into a new one, split with `ratio`.

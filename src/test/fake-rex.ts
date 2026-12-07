@@ -1,6 +1,6 @@
 // A minimal in-memory Rex behind the command-runner boundary: one server, one session,
 // tabs (windows) holding tiled blocks and Floating windows (layers), each block with a
-// runner pid, and focus.
+// runner pid and exit, and focus.
 // It answers only the `rex` calls the plugin makes, and refuses any call without
 // `--autostart=false --timeout 3s` or addressed to a session it can't resolve.
 import type { CommandResult, Runner } from "../rex/client.ts";
@@ -20,6 +20,8 @@ interface FakeBlock {
 	cwd?: string;
 	keepOpen: boolean;
 	pid: number;
+	/** How its program exited, once it has; the block stays open (keep-open). */
+	lastExit?: { exit_code: number };
 }
 
 interface FakeLayer {
@@ -66,6 +68,8 @@ export function createFakeRex() {
 	const tiledLayer = (layout: LayoutNode): FakeLayer => ({ id: id("layer"), kind: "tiled", bounds: [0, 0, 1, 1], minimized: false, layout });
 	const windows: FakeWindow[] = [{ id: id("window"), label: "pi", layers: [tiledLayer({ block_id: PARENT_BLOCK })], focused: PARENT_BLOCK }];
 	let activeWindow = windows[0]!.id;
+	/** A failure for the next call of one kind (an API method, or `process`), set by `failNext`. */
+	let nextFailure: { call: string; message: string } | undefined;
 
 	const locate = (blockId: string) => {
 		for (const window of windows) {
@@ -234,6 +238,12 @@ export function createFakeRex() {
 		if (verb === "whoami" && more.join(" ") === "--json") {
 			return ok({ endpoint: FAKE_REX_SERVER, rex_version: "1.0.2-preview.1", api_revision: 37 });
 		}
+		const call = verb === "api" ? more[3] : verb === "block" && more[0] === "call" ? more.at(-1) : undefined;
+		if (nextFailure && call === nextFailure.call) {
+			const { message } = nextFailure;
+			nextFailure = undefined;
+			return fail(1, message);
+		}
 		const session = more[more.indexOf("-s") + 1];
 		if (!more.includes("-s") || !session || !blocks.has(session)) return fail(3, `block target "${session}" not found`);
 		if (verb === "api" && more[0] === "call") {
@@ -243,7 +253,7 @@ export function createFakeRex() {
 		if (verb === "block" && more[0] === "call" && more.at(-1) === "process") {
 			const block = blocks.get(more[more.indexOf("-b") + 1]!);
 			if (!block) return fail(3, `block target "${more[more.indexOf("-b") + 1]}" not found`);
-			return ok({ last_exit: null, child: { pid: block.pid, name: "node" } });
+			return ok({ last_exit: block.lastExit ?? null, child: { pid: block.pid, name: "node" } });
 		}
 		if (verb === "block" && more[0] === "close") {
 			return closeBlock(more[1]!) ? ok() : fail(3, `block target "${more[1]}" not found`);
@@ -287,6 +297,8 @@ export function createFakeRex() {
 			const { command, cwd, keepOpen } = labelled(label);
 			return { command, cwd, keepOpen };
 		},
+		/** The pid of the program a labelled block runs. */
+		runnerPid: (label: string) => labelled(label).pid,
 		/** The user closes a block. */
 		closeBlock(blockId: string) {
 			if (!closeBlock(blockId)) throw new Error(`The fake Rex has no block ${blockId}`);
@@ -295,6 +307,18 @@ export function createFakeRex() {
 		focusBlock(blockId: string) {
 			focusBlock(existing(blockId));
 			revision++;
+		},
+		/** The next call of one kind (an API method such as `session.view`, or `process`) fails with `message`. */
+		failNext(call: string, message: string) {
+			nextFailure = { call, message };
+		},
+		/** A block's program exits with `exitCode`, and the block stays open. */
+		exitRunner(blockId: string, exitCode: number) {
+			blocks.get(existing(blockId))!.lastExit = { exit_code: exitCode };
+		},
+		/** Rex restarts a block with a shell in it: the block stays, running another program. */
+		restartWithShell(blockId: string) {
+			blocks.get(existing(blockId))!.pid = 4000 + ++nextId;
 		},
 		/** The user moves a block with Rex's Move Pane to New Tab. */
 		moveToNewTab(blockId: string) {
