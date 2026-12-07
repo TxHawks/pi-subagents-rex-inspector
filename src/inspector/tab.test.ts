@@ -43,3 +43,22 @@ test("with Placement tab, an inspector opens in a background tab right after the
 		],
 	});
 });
+
+test.each([
+	["a Run inspector, labelled by its run id's first 8 characters", { runId: "20261207-a1b2c3" }, false,
+		"pi-inspector-20261207-a1b2c3", "run 20261207", "in background tab \"run 20261207\""],
+	["a Child inspector with no step, asked for with focus", { index: 2 }, true,
+		"pi-inspector-run-0001-child-2", "child · child 2", "in tab \"child · child 2\""],
+	["a Child inspector whose step has no label", { index: 0, steps: [{ agent: "reviewer" }] }, false,
+		CHILD_0, "reviewer · child 0", "in background tab \"reviewer · child 0\""],
+])("a tab's label and the open result name the inspector: %s", async (_case, target, focus, blockLabel, tabLabel, where) => {
+	const h = createHarness(tempRoot, { settings: TAB });
+	await h.startSession();
+	const context = h.context(target);
+	const result = await h.plugin().open(context, h.launch(context), { focus });
+
+	expect(h.rex.tabs()).toEqual([{ label: "pi", panes: "pi" }, { label: tabLabel, panes: blockLabel }]);
+	expect(h.rex.focused()).toBe(focus ? blockLabel : "pi");
+	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${h.rex.blockId(blockLabel)} for async run `);
+	expect(text(result).split("\n")[0]).toContain(` ${where}. Closing it does not stop the run.`);
+});

@@ -229,7 +229,7 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 				});
 				return placed;
 			});
-			const where = tab === undefined ? "in the Bottom pane" : `in background tab "${tab}"`;
+			const where = tab === undefined ? "in the Bottom pane" : `in ${focus ? "" : "background "}tab "${tab}"`;
 			return result(`Opened read-only Rex inspector ${blockId} for ${targetName(target)} ${where}. `
 				+ (nowWaiting ? `${inspectorName(nowWaiting)} is now waiting in a minimized Floating window. ` : "")
 				+ `Closing it does not stop the run.\n${controls(target, launch)}`);
