@@ -196,3 +196,18 @@ test("an inspector the user left with Ctrl-C closes at once, even with lingerSec
 	expect(h.rex.floatingWindows()).toEqual([]);
 	expect(existsSync(bindingOf(child.target.asyncDir, 0))).toBe(false);
 });
+
+test("a crashed inspector stays open for its Linger, counted from when the crash was noticed, then closes", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+
+	h.rex.exitRunner(h.rex.blockId(RUN), 1);
+	// The first check, 2 s on, notices.
+	await h.advance(61_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	await h.advance(1_000);
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
+});

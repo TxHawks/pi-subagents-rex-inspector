@@ -84,6 +84,8 @@ export function startCloser(deps: CloserDeps): Closer {
 	let stopped = false;
 	/** When the closer first saw each entry's target Finished, by entry. Kept in memory only, so a reload restarts them. */
 	let firstSeenFinished = new Map<string, number>();
+	/** When the closer noticed each entry's runner had crashed, by entry. Kept in memory only, so a reload restarts them. */
+	let crashNoticed = new Map<string, number>();
 	/** Due inspectors the focus rule kept open, by entry. Kept in memory only, so a reload restarts them. */
 	let postponements = new Map<string, Postponement>();
 
@@ -93,6 +95,7 @@ export function startCloser(deps: CloserDeps): Closer {
 		const { view, entries } = live;
 		const lingerSeconds = deps.lingerSeconds();
 		const seen = new Map<string, number>();
+		const crashed = new Map<string, number>();
 		const postponed = new Map<string, Postponement>();
 		const closes: { entry: StateEntry; hint: InspectorBinding; due(binding: InspectorBinding): boolean }[] = [];
 		const carry = <T>(from: Map<string, T>, to: Map<string, T>, key: string) => {
@@ -116,6 +119,7 @@ export function startCloser(deps: CloserDeps): Closer {
 			const runner = await deps.checkBinding(hint).catch(() => undefined);
 			if (!runner) {
 				// Rex can't tell: nothing closes this time, and nothing is forgotten.
+				carry(crashNoticed, crashed, key);
 				carry(postponements, postponed, key);
 				continue;
 			}
@@ -123,17 +127,27 @@ export function startCloser(deps: CloserDeps): Closer {
 				closes.push({ entry, hint, due: () => true });
 				continue;
 			}
+			let crashedAt: number | undefined;
+			if (runner.state === "exited") {
+				crashedAt = crashNoticed.get(key) ?? clock.now();
+				crashed.set(key, crashedAt);
+			}
 			if (lingerSeconds === "never") continue;
 			const lingerMs = lingerSeconds * 1000;
 			// Finished: counted from whichever is later, the finish or the last request for the inspector.
-			const due = (binding: InspectorBinding) =>
-				finishedAt !== undefined && clock.now() >= Math.max(finishedAt, Date.parse(binding.lastRequestedAt)) + lingerMs;
+			// Crashed: counted from when the closer noticed. Whichever deadline comes first applies.
+			const due = (binding: InspectorBinding) => {
+				const now = clock.now();
+				return (finishedAt !== undefined && now >= Math.max(finishedAt, Date.parse(binding.lastRequestedAt)) + lingerMs)
+					|| (crashedAt !== undefined && now >= crashedAt + lingerMs);
+			};
 			if (!due(hint)) continue;
 			const focusRule = applyFocusRule(postponements.get(key), isFocused(view, entry.blockId), clock.now());
 			if (focusRule.close) closes.push({ entry, hint, due });
 			else postponed.set(key, focusRule.postponement);
 		}
 		firstSeenFinished = seen;
+		crashNoticed = crashed;
 		postponements = postponed;
 		for (const { entry, hint, due } of closes) {
 			if (stopped) return;
