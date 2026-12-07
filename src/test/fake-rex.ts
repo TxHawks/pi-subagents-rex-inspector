@@ -1,13 +1,14 @@
-// A minimal in-memory Rex behind the command-runner boundary: one server, one session,
-// tabs (windows) holding tiled blocks and Floating windows (layers), each block with a
-// runner pid and exit, and focus.
+// A minimal in-memory Rex behind the command-runner boundary: one server, a session (and a
+// second one only once a test moves a block there), tabs (windows) holding tiled blocks and
+// Floating windows (layers), each block with a runner pid and exit, and focus.
 // It answers only the `rex` calls the plugin makes, and refuses any call without
 // `--autostart=false --timeout 3s` or addressed to a session it can't resolve.
 import type { CommandResult, Runner } from "../rex/client.ts";
 
 export const PARENT_BLOCK = "block:0190a0b1-0000-7000-8000-000000000001";
 export const FAKE_REX_SERVER = "unix:///fake/rex/server.sock";
-const SESSION_ID = "session:0190a0b1-0000-7000-8000-0000000000aa";
+const SESSION = { id: "session:0190a0b1-0000-7000-8000-0000000000aa", label: "fake" };
+const ANOTHER_SESSION = { id: "session:0190a0b1-0000-7000-8000-0000000000bb", label: "fake 2" };
 
 type LayoutNode =
 	| { block_id: string }
@@ -16,7 +17,6 @@ type LayoutNode =
 interface FakeBlock {
 	id: string;
 	label: string;
-	command: string[];
 	cwd?: string;
 	keepOpen: boolean;
 	pid: number;
@@ -34,6 +34,7 @@ interface FakeLayer {
 
 interface FakeWindow {
 	id: string;
+	session: { id: string; label: string };
 	label: string;
 	/** The tiled layer first (gone once its last block has), then Floating windows back to front. */
 	layers: FakeLayer[];
@@ -63,10 +64,10 @@ export function createFakeRex() {
 	let revision = 1;
 	const id = (kind: string) => `${kind}:0190a0b1-0000-7000-8000-${String(++nextId).padStart(12, "0")}`;
 	const blocks = new Map<string, FakeBlock>([
-		[PARENT_BLOCK, { id: PARENT_BLOCK, label: "pi", command: ["pi"], keepOpen: false, pid: 1000 }],
+		[PARENT_BLOCK, { id: PARENT_BLOCK, label: "pi", keepOpen: false, pid: 1000 }],
 	]);
 	const tiledLayer = (layout: LayoutNode): FakeLayer => ({ id: id("layer"), kind: "tiled", bounds: [0, 0, 1, 1], minimized: false, layout });
-	const windows: FakeWindow[] = [{ id: id("window"), label: "pi", layers: [tiledLayer({ block_id: PARENT_BLOCK })], focused: PARENT_BLOCK }];
+	const windows: FakeWindow[] = [{ id: id("window"), session: SESSION, label: "pi", layers: [tiledLayer({ block_id: PARENT_BLOCK })], focused: PARENT_BLOCK }];
 	let activeWindow = windows[0]!.id;
 	/** A failure for the next call of one kind (an API method, or `process`), set by `failNext`. */
 	let nextFailure: { call: string; message: string } | undefined;
@@ -84,7 +85,7 @@ export function createFakeRex() {
 	const newBlock = (layout: Record<string, any>): FakeBlock => {
 		const { label, options } = layout.block;
 		const block: FakeBlock = {
-			id: id("block"), label, command: options.command, cwd: options.cwd,
+			id: id("block"), label, cwd: options.cwd,
 			keepOpen: options.exit?.on_completion === false, pid: 4000 + nextId,
 		};
 		blocks.set(block.id, block);
@@ -140,12 +141,12 @@ export function createFakeRex() {
 	};
 
 	// The shape of a recorded Rex 1.0.2-preview.1 `session.view`, without rects and host fields.
-	const view = () => ({
+	const view = (session: FakeWindow["session"]) => ({
 		revision,
-		session_id: SESSION_ID,
-		label: "fake",
+		session_id: session.id,
+		label: session.label,
 		active_window_id: activeWindow,
-		windows: windows.map((window) => ({
+		windows: windows.filter((window) => window.session === session).map((window) => ({
 			window_id: window.id,
 			label: window.label,
 			focused_block_id: window.focused,
@@ -162,8 +163,9 @@ export function createFakeRex() {
 		})),
 	});
 
-	const api = (method: string, params: Record<string, any>): CommandResult => {
-		if (method === "session.view") return ok(view());
+	/** Answers an API call addressed to the session holding `sessionBlockId`. */
+	const api = (sessionBlockId: string, method: string, params: Record<string, any>): CommandResult => {
+		if (method === "session.view") return ok(view(windowOf(sessionBlockId)!.session));
 		if (method === "session.new_split") {
 			if (!locate(params.anchor_id)) return notFound(params.anchor_id);
 			const block = newBlock(params.layout);
@@ -217,7 +219,7 @@ export function createFakeRex() {
 		}
 		if (method === "session.new_window") {
 			const block = newBlock(params.layout);
-			const window: FakeWindow = { id: id("window"), label: params.window_label ?? "", layers: [tiledLayer({ block_id: block.id })], focused: block.id };
+			const window: FakeWindow = { id: id("window"), session: windowOf(sessionBlockId)!.session, label: params.window_label ?? "", layers: [tiledLayer({ block_id: block.id })], focused: block.id };
 			windows.push(window);
 			if (params.focus === true) activeWindow = window.id;
 			revision++;
@@ -253,7 +255,7 @@ export function createFakeRex() {
 		}
 		const [verb, ...more] = command;
 		if (verb === "whoami" && more.join(" ") === "--json") {
-			return ok({ endpoint: FAKE_REX_SERVER, rex_version: "1.0.2-preview.1", api_revision: 37, session_id: SESSION_ID });
+			return ok({ endpoint: FAKE_REX_SERVER, rex_version: "1.0.2-preview.1", api_revision: 37, session_id: SESSION.id });
 		}
 		const call = verb === "api" ? more[3] : verb === "block" && more[0] === "call" ? more.at(-1) : undefined;
 		if (nextFailure && call === nextFailure.call) {
@@ -265,7 +267,7 @@ export function createFakeRex() {
 		if (!more.includes("-s") || !session || !blocks.has(session)) return fail(3, `block target "${session}" not found`);
 		if (verb === "api" && more[0] === "call") {
 			const [method, json] = more.slice(3);
-			return api(method!, json ? JSON.parse(json) : {});
+			return api(session, method!, json ? JSON.parse(json) : {});
 		}
 		if (verb === "block" && more[0] === "call" && more.at(-1) === "process") {
 			const block = blocks.get(more[more.indexOf("-b") + 1]!);
@@ -313,17 +315,17 @@ export function createFakeRex() {
 			return window ? blocks.get(window.focused)?.label : undefined;
 		},
 		blockId: (label: string) => labelled(label).id,
-		/** What a labelled block runs, and whether it stays open after its program exits. */
+		/** Where a labelled block runs, and whether it stays open after its program exits. */
 		block(label: string) {
-			const { command, cwd, keepOpen } = labelled(label);
-			return { command, cwd, keepOpen };
+			const { cwd, keepOpen } = labelled(label);
+			return { cwd, keepOpen };
 		},
 		/** The pid of the program a labelled block runs. */
 		runnerPid: (label: string) => labelled(label).pid,
 		/** Another Pi starts in a background tab of its own, at the end; its block and tab are both labelled `label`. Returns its block id, its `REX_BLOCK`. */
 		startPi(label: string): string {
-			const block = newBlock({ block: { label, options: { command: ["pi"] } } });
-			windows.push({ id: id("window"), label, layers: [tiledLayer({ block_id: block.id })], focused: block.id });
+			const block = newBlock({ block: { label, options: {} } });
+			windows.push({ id: id("window"), session: SESSION, label, layers: [tiledLayer({ block_id: block.id })], focused: block.id });
 			revision++;
 			return block.id;
 		},
@@ -353,8 +355,8 @@ export function createFakeRex() {
 		},
 		/** The user opens a tab of their own, in the background, at the end. Its block runs a shell. */
 		openTab(label: string) {
-			const block = newBlock({ block: { label: "shell", options: { command: ["zsh"] } } });
-			windows.push({ id: id("window"), label, layers: [tiledLayer({ block_id: block.id })], focused: block.id });
+			const block = newBlock({ block: { label: "shell", options: {} } });
+			windows.push({ id: id("window"), session: SESSION, label, layers: [tiledLayer({ block_id: block.id })], focused: block.id });
 			revision++;
 		},
 		/** The user drags a block under another block, splitting that block's pane in half. */
@@ -366,7 +368,13 @@ export function createFakeRex() {
 		/** The user moves a block with Rex's Move Pane to New Tab. */
 		moveToNewTab(blockId: string) {
 			detach(existing(blockId));
-			windows.push({ id: id("window"), label: "", layers: [tiledLayer({ block_id: blockId })], focused: blockId });
+			windows.push({ id: id("window"), session: SESSION, label: "", layers: [tiledLayer({ block_id: blockId })], focused: blockId });
+			revision++;
+		},
+		/** The user moves a block to a new tab in another Rex session (`session.transfer_window`). */
+		moveToAnotherSession(blockId: string) {
+			detach(existing(blockId));
+			windows.push({ id: id("window"), session: ANOTHER_SESSION, label: "", layers: [tiledLayer({ block_id: blockId })], focused: blockId });
 			revision++;
 		},
 	};

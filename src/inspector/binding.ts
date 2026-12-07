@@ -1,6 +1,6 @@
 // The Inspector binding: the on-disk record, next to the run, that an inspector is open.
 import { readFileSync, realpathSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { writeJsonAtomic } from "../atomic-json.ts";
 import type { InspectorContext } from "./types.ts";
 
@@ -26,6 +26,12 @@ export interface InspectorBinding {
 }
 
 /**
+ * An inspector's block, as Rex is asked about it: its id, its server (the caller's when not
+ * given), and the runner pid it opened with, which tells it apart from a pane Rex restarted.
+ */
+export type InspectorBlock = Pick<InspectorBinding, "blockId" | "runnerPid"> & { server?: string };
+
+/**
  * What a binding's block is doing. An Exited one's `error` is Rex's, e.g. `signal: interrupt`.
  * A binding whose state Rex can't tell is Unknown: the check throws.
  */
@@ -37,6 +43,12 @@ export type BindingState =
 
 export function bindingPath(asyncDir: string, index: number | undefined): string {
 	return join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
+}
+
+/** The run directory and child index a binding file's path names: the inverse of `bindingPath`. */
+export function targetOfBindingPath(path: string): { asyncDir: string; index?: number } {
+	const index = /^rex-(\d+)\.json$/.exec(basename(path))?.[1];
+	return { asyncDir: dirname(dirname(path)), ...(index === undefined ? {} : { index: Number(index) }) };
 }
 
 function parse(value: unknown): InspectorBinding | undefined {

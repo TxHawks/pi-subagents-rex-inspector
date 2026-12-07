@@ -27,6 +27,11 @@ export interface RexAddress {
 	session: string;
 }
 
+/** A new block's layout, as Rex's `session.new_split`, `new_layer` and `new_window` take it. */
+export interface BlockLayout {
+	block: { flavor: string; label: string; options: Record<string, unknown> };
+}
+
 export interface BlockProcess {
 	pid?: number;
 	/**
@@ -80,7 +85,7 @@ export function createRexClient(binary: string, runner: Runner) {
 			direction: "vertical";
 			side: "after";
 			ratio: number;
-			layout: object;
+			layout: BlockLayout;
 			focus: boolean;
 		}): Promise<string> {
 			const data = await api(address, "session.new_split", params);
@@ -92,7 +97,7 @@ export function createRexClient(binary: string, runner: Runner) {
 		async newLayer(address: RexAddress, params: {
 			window_id: string;
 			bounds: number[];
-			layout: object;
+			layout: BlockLayout;
 			focus: false;
 		}): Promise<{ layerId: string; blockId: string }> {
 			const data = await api(address, "session.new_layer", params);
@@ -105,7 +110,7 @@ export function createRexClient(binary: string, runner: Runner) {
 		/** Opens a new tab, at the end of the tab order, and returns its window and block ids. */
 		async newWindow(address: RexAddress, params: {
 			window_label: string;
-			layout: object;
+			layout: BlockLayout;
 			focus: boolean;
 		}): Promise<{ windowId: string; blockId: string }> {
 			const data = await api(address, "session.new_window", params);

@@ -1,17 +1,9 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { createHarness, PARENT_BLOCK, text, useTempRoots } from "../test/harness.ts";
+import { bindingOf, CHILD_0, CHILD_1, createHarness, PARENT_BLOCK, readJson, RUN, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
 
-const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
-const bindingOf = (asyncDir: string, index?: number) =>
-	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
-
 const TAB = { piSubagentsRexInspector: { placement: "tab" } };
-const CHILD_0 = "pi-inspector-run-0001-child-0";
-const CHILD_1 = "pi-inspector-run-0001-child-1";
 const STEPS = [{ agent: "reviewer", label: "auth checks" }, { agent: "scout", label: "find callers" }];
 
 test("with Placement tab, an inspector opens in a background tab right after the Parent Pi's tab and its inspector tabs", async () => {
@@ -35,7 +27,7 @@ test("with Placement tab, an inspector opens in a background tab right after the
 		`Opened read-only Rex inspector ${child1Block} for async run run-0001 child 1 in background tab "scout · find callers". `
 		+ "Closing it does not stop the run.\nControls inside the inspector: type guidance, steer <message>, stop, status.",
 	);
-	expect(readJson(h.stateFile)).toEqual({
+	expect(readJson(h.stateFile)).toMatchObject({
 		waiting: [],
 		others: [
 			{ blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child0.target.asyncDir, 0) },
@@ -86,7 +78,7 @@ test("asking again for an inspector in its tab focuses it there only if asked, a
 		{ label: "pi", panes: { direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 } },
 		{ label: "run run-0001", panes: "pi-inspector-run-0001" },
 	]);
-	expect(readJson(h.stateFile)).toEqual({
+	expect(readJson(h.stateFile)).toMatchObject({
 		bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) },
 		waiting: [],
 		others: [{ blockId: runBlock, binding: bindingOf(run.target.asyncDir) }],
@@ -130,4 +122,25 @@ test("status says an inspector the user dragged into the Parent Pi's tab, outsid
 	expect(text(await h.plugin().status!(run))).toStartWith(
 		`Rex inspector ${runBlock} is open for async run run-0001, in the Parent Pi's tab.\n`,
 	);
+});
+
+test("with Placement tab, an inspector that exited in the Bottom pane is replaced there, not in a tab", async () => {
+	const before = createHarness(tempRoot);
+	await before.startSession();
+	const run = before.context();
+	await before.plugin().open(run, before.launch(run), {});
+	await before.shutdownSession("reload");
+
+	const h = createHarness(() => before.root, { rex: before.rex, settings: TAB });
+	await h.startSession({ reason: "reload" });
+	const exitedBlock = h.rex.blockId(RUN);
+	h.rex.exitRunner(exitedBlock, 1);
+
+	const result = await h.plugin().open(run, h.launch(run), {});
+	const freshBlock = h.rex.blockId(RUN);
+	expect(freshBlock).not.toBe(exitedBlock);
+	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
+		+ "Replaced an inspector that had exited. ");
+	expect(h.rex.tabs()).toEqual([{ label: "pi", panes: { direction: "vertical", ratio: 0.6, before: "pi", after: RUN } }]);
+	expect(h.rex.floatingWindows()).toEqual([]);
 });

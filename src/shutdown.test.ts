@@ -1,17 +1,10 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, rmSync } from "node:fs";
 import { createFakeRex } from "./test/fake-rex.ts";
-import { createHarness, useTempRoots } from "./test/harness.ts";
+import { bindingOf, CHILD_0, CHILD_1, createHarness, RUN, useTempRoots } from "./test/harness.ts";
 
 const tempRoot = useTempRoots();
 
-const bindingOf = (asyncDir: string, index?: number) =>
-	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
-
-const RUN = "pi-inspector-run-0001";
-const CHILD_0 = "pi-inspector-run-0001-child-0";
-const CHILD_1 = "pi-inspector-run-0001-child-1";
 const CHILD_2 = "pi-inspector-run-0001-child-2";
 
 test("quitting Pi closes its inspectors in the Bottom pane, waiting and in a tab, and leaves another Pi's", async () => {
@@ -50,6 +43,21 @@ test("quitting Pi leaves a stale pane open where it is and removes its binding",
 	expect(h.rex.parentTab()).toBe("pi");
 	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: true }]);
 	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
+});
+
+test("quitting Pi closes an inspector whose run directory was deleted, unless Rex restarted its pane", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const [first, second] = [h.context(), h.context({ runId: "run-0002" })];
+	await h.plugin().open(first, h.launch(first), {});
+	await h.plugin().open(second, h.launch(second), {});
+	h.rex.restartWithShell(h.rex.blockId("pi-inspector-run-0002"));
+	for (const run of [first, second]) rmSync(run.target.asyncDir, { recursive: true });
+
+	await h.shutdownSession("quit");
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0002" });
+	expect(h.rex.floatingWindows()).toEqual([]);
 	expect(existsSync(h.stateFile)).toBe(false);
 });
 

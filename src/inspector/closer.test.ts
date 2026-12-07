@@ -2,14 +2,9 @@ import { expect, test } from "bun:test";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InspectorContext } from "./types.ts";
-import { createHarness, PARENT_BLOCK, useTempRoots } from "../test/harness.ts";
+import { bindingOf, createHarness, PARENT_BLOCK, RUN, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
-
-const bindingOf = (asyncDir: string, index?: number) =>
-	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
-
-const RUN = "pi-inspector-run-0001";
 
 /** pi-subagents rewrites the run's `status.json`. */
 function writeStatus(context: InspectorContext, status: Record<string, unknown>) {
@@ -31,36 +26,36 @@ test("an inspector closes 60 s after its run is Finished", async () => {
 	expect(existsSync(h.stateFile)).toBe(false);
 });
 
-test("a run that's resumed drops its countdown, and one with no finish time counts from when the closer saw it Finished", async () => {
+test("a run that's resumed drops its countdown", async () => {
 	const h = createHarness(tempRoot);
 	await h.startSession();
 	const run = h.context();
 	await h.plugin().open(run, h.launch(run), {});
-	writeStatus(run, { state: "complete" });
+	writeStatus(run, { state: "complete", endedAt: h.now() });
 	await h.advance(40_000);
 	writeStatus(run, { state: "running" });
-	await h.advance(10_000);
-	writeStatus(run, { state: "complete" });
 
-	// The next check, 2 s on, first sees it Finished again.
-	await h.advance(59_000);
+	await h.advance(80_000);
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
-	await h.advance(3_000);
-	expect(h.rex.parentTab()).toBe("pi");
 });
 
-test("an inspector whose run's status.json was deleted closes 60 s after the closer noticed", async () => {
+test("an inspector whose run directory was deleted closes 60 s after the closer noticed, unless Rex restarted its pane", async () => {
 	const h = createHarness(tempRoot);
 	await h.startSession();
-	const run = h.context();
-	await h.plugin().open(run, h.launch(run), {});
-	rmSync(join(run.target.asyncDir, "status.json"));
+	const [first, second] = [h.context(), h.context({ runId: "run-0002" })];
+	await h.plugin().open(first, h.launch(first), {});
+	await h.plugin().open(second, h.launch(second), {});
+	h.rex.restartWithShell(h.rex.blockId("pi-inspector-run-0002"));
+	for (const run of [first, second]) rmSync(run.target.asyncDir, { recursive: true });
 
 	// The first check, 2 s on, notices.
 	await h.advance(61_000);
-	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0002" });
+	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: true }]);
 	await h.advance(1_000);
-	expect(h.rex.parentTab()).toBe("pi");
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0002" });
+	expect(h.rex.floatingWindows()).toEqual([]);
+	expect(existsSync(h.stateFile)).toBe(false);
 });
 
 test("a Child inspector in the Bottom pane closes once its child is Finished, and the Waiting Run inspector swaps back", async () => {

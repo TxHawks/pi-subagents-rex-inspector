@@ -1,7 +1,7 @@
 // Test doubles for the extension entry, the package's one test seam.
 // Each test builds its own harness, so tests share nothing and run concurrently.
 import { afterAll, beforeAll } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -19,6 +19,17 @@ import type { Runner } from "../rex/client.ts";
 import { createFakeRex, type FakeRex, PARENT_BLOCK } from "./fake-rex.ts";
 
 export { PARENT_BLOCK } from "./fake-rex.ts";
+
+/** The block labels of run-0001's Run inspector and of its children 0 and 1's Child inspectors. */
+export const RUN = "pi-inspector-run-0001";
+export const CHILD_0 = "pi-inspector-run-0001-child-0";
+export const CHILD_1 = "pi-inspector-run-0001-child-1";
+
+/** The Inspector binding file of a run, or of its child `index`. */
+export const bindingOf = (asyncDir: string, index?: number) =>
+	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
+
+export const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
 /**
  * Call once at the top level of a test file. Returns a function that makes a fresh

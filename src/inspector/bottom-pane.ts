@@ -2,8 +2,8 @@
 // Inspectors swapped out of it become Waiting inspectors in minimized Floating windows.
 // Each function acts in Rex and updates the Parent Pi's state to match; the caller holds
 // that state's lock and saves it.
-import { type RexAddress, type RexClient, RexError } from "../rex/client.ts";
-import { locateBlock, type SessionView } from "../rex/view.ts";
+import { type BlockLayout, type RexAddress, type RexClient, RexError } from "../rex/client.ts";
+import { locateBlock, type SessionView, type ViewWindow } from "../rex/view.ts";
 import type { ParentState, StateEntry } from "./parent-state.ts";
 
 /** Where a Waiting inspector's Floating window sits when the user restores it: bottom-right. */
@@ -17,20 +17,31 @@ export interface BottomPaneSpot {
 	parentBlockId: string;
 }
 
+/** A new inspector block to open: its binding file, its layout, and whether it takes focus. */
+export interface InspectorOpening {
+	binding: string;
+	layout: BlockLayout;
+	focus: boolean;
+}
+
+/** The Parent Pi's tab, as the spot's view shows it. */
+export function parentWindow(spot: BottomPaneSpot): ViewWindow {
+	const window = locateBlock(spot.view, spot.parentBlockId)?.window;
+	if (!window) throw new RexError("NOT_FOUND", `the Parent Pi's block ${spot.parentBlockId} is not in any window`);
+	return window;
+}
+
 /**
  * Opens a new inspector block in the Bottom pane. Without a Bottom pane, a new split under
  * the Parent Pi's pane makes one. Otherwise the block opens in a Floating window, swaps
  * places with the Bottom pane's inspector, and that window is minimized with the old
  * inspector in it, so the Parent Pi never resizes.
  */
-export async function openInBottomPane(spot: BottomPaneSpot, state: ParentState, open: {
-	binding: string;
-	layout: object;
+export async function openInBottomPane(spot: BottomPaneSpot, state: ParentState, open: InspectorOpening & {
 	/** The new Bottom pane's split ratio: the Parent Pi's share. */
 	ratio: number;
-	focus: boolean;
 }): Promise<{ blockId: string; nowWaiting?: StateEntry }> {
-	const { rex, address, view, parentBlockId } = spot;
+	const { rex, address, parentBlockId } = spot;
 	const old = state.bottom;
 	if (!old) {
 		const blockId = await rex.newSplit(address, {
@@ -39,10 +50,8 @@ export async function openInBottomPane(spot: BottomPaneSpot, state: ParentState,
 		state.bottom = { blockId, binding: open.binding };
 		return { blockId };
 	}
-	const parentWindow = locateBlock(view, parentBlockId)?.window;
-	if (!parentWindow) throw new RexError("NOT_FOUND", `the Parent Pi's block ${parentBlockId} is not in any window`);
 	const { layerId, blockId } = await rex.newLayer(address, {
-		window_id: parentWindow.window_id, bounds: WAITING_BOUNDS, layout: open.layout, focus: false,
+		window_id: parentWindow(spot).window_id, bounds: WAITING_BOUNDS, layout: open.layout, focus: false,
 	});
 	await rex.swapBlocks(address, blockId, old.blockId);
 	await rex.minimizeLayer(address, layerId);
@@ -57,16 +66,10 @@ export async function openInBottomPane(spot: BottomPaneSpot, state: ParentState,
  * it opens in a Floating window, swaps places with the exited one, and that window closes
  * with the exited inspector in it. Nothing waits, and the Parent Pi doesn't resize.
  */
-export async function replaceInBottomPane(spot: BottomPaneSpot, state: ParentState, exitedBlockId: string, open: {
-	binding: string;
-	layout: object;
-	focus: boolean;
-}): Promise<{ blockId: string }> {
-	const { rex, address, view, parentBlockId } = spot;
-	const parentWindow = locateBlock(view, parentBlockId)?.window;
-	if (!parentWindow) throw new RexError("NOT_FOUND", `the Parent Pi's block ${parentBlockId} is not in any window`);
+export async function replaceInBottomPane(spot: BottomPaneSpot, state: ParentState, exitedBlockId: string, open: InspectorOpening): Promise<{ blockId: string }> {
+	const { rex, address } = spot;
 	const { blockId } = await rex.newLayer(address, {
-		window_id: parentWindow.window_id, bounds: WAITING_BOUNDS, layout: open.layout, focus: false,
+		window_id: parentWindow(spot).window_id, bounds: WAITING_BOUNDS, layout: open.layout, focus: false,
 	});
 	await rex.swapBlocks(address, blockId, exitedBlockId);
 	await rex.closeBlock(address, exitedBlockId);

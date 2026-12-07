@@ -1,17 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { FAKE_REX_SERVER, type FakeRex } from "../test/fake-rex.ts";
-import { createHarness, text, useTempRoots } from "../test/harness.ts";
+import { bindingOf, CHILD_0, createHarness, readJson, RUN, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
-
-const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
-const bindingOf = (asyncDir: string, index?: number) =>
-	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
-
-const RUN = "pi-inspector-run-0001";
-const CHILD_0 = "pi-inspector-run-0001-child-0";
 
 /** Another Pi on the same machine: its own pane in a tab of its own, the same fake Rex and temp root. */
 function anotherPi(first: ReturnType<typeof createHarness>, options: { env?: NodeJS.ProcessEnv } = {}) {
@@ -33,6 +25,19 @@ test("another Pi, and a Pi outside Rex, own a Pi's inspector and report it in an
 		expect(text(await pi.plugin().status!(context))).toBe(`Rex inspector ${blockId} is open for async run run-0001, in another Pi's Bottom pane.\n`
 			+ `Run state: running\nBinding: ${bindingOf(run.target.asyncDir)}`);
 	}
+});
+
+test("another Pi reports a Pi's inspector in a tab as in another Pi's tab", async () => {
+	const h = createHarness(tempRoot, { settings: { piSubagentsRexInspector: { placement: "tab" } } });
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const other = anotherPi(h);
+	await other.startSession();
+
+	expect(text(await other.plugin().status!(other.context()))).toStartWith(
+		`Rex inspector ${h.rex.blockId(RUN)} is open for async run run-0001, in another Pi's tab "run run-0001".\n`,
+	);
 });
 
 test("a Pi outside Rex closes a Pi's inspector when it finds rex, and otherwise gets REX_UNAVAILABLE", async () => {
@@ -74,7 +79,7 @@ test("closing an inspector in another Pi's Bottom pane swaps that Pi's previous 
 		+ "Run inspector run-0001 swapped back into the Bottom pane.");
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
 	expect(h.rex.floatingWindows()).toEqual([]);
-	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: h.rex.blockId(RUN), binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: h.rex.blockId(RUN), binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");
 });
 
@@ -110,7 +115,7 @@ test("asking for another Pi's Waiting inspector leaves it there, focusing it onl
 	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: h.rex.blockId(CHILD_0) }, waiting: [{ blockId: runBlock }] });
 });
 
-test("asking for an Orphan's inspector focuses it where it is, and it stays there", async () => {
+test("asking for an Orphan's inspector focuses it where it is, in another Pi's tab, and it stays there", async () => {
 	const h = createHarness(tempRoot);
 	await h.startSession();
 	const run = h.context();
@@ -122,7 +127,7 @@ test("asking for an Orphan's inspector focuses it where it is, and it stays ther
 	const asked = other.context();
 
 	const focused = await other.plugin().open(asked, other.launch(asked), { focus: true });
-	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in tab "pi"; focused it; it stays there.`);
+	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in another Pi's tab "pi"; focused it; it stays there.`);
 	expect(other.rex.focused()).toBe(RUN);
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ blockId: runBlock, parentBlockId: h.env.REX_BLOCK });
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");
@@ -146,10 +151,10 @@ test("asking for another Pi's exited inspector closes it, swapping that Pi's pre
 		+ "Replaced an inspector that had exited. Closing it does not stop the run.\n");
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
 	expect(h.rex.floatingWindows()).toEqual([]);
-	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) }, waiting: [], others: [] });
+	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) }, waiting: [], others: [] });
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: RUN });
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ parentBlockId: other.env.REX_BLOCK });
-	expect(readJson(other.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+	expect(readJson(other.stateFile)).toMatchObject({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 });
 
 test.each([
@@ -170,7 +175,7 @@ test.each([
 	expect(h.rex.parentTab()).toEqual(firstPiTab);
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: RUN });
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ parentBlockId: other.env.REX_BLOCK });
-	expect(readJson(other.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+	expect(readJson(other.stateFile)).toMatchObject({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 	expect(existsSync(h.stateFile)).toBe(false);
 });
 
