@@ -5,7 +5,7 @@ import { acquireLock } from "../lock-directory.ts";
 import { type BlockProcess, createRexClient, type RexAddress, type RexClient, RexError, type Runner } from "../rex/client.ts";
 import { findRex } from "../rex/lookup.ts";
 import { locateBlock, type SessionView, type ViewLayer, type ViewWindow } from "../rex/view.ts";
-import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, readBindingFile, writeBinding } from "./binding.ts";
+import { bindingPath, type BindingState, deleteBindingFor, type InspectorBinding, readBinding, readBindingFile, writeBinding } from "./binding.ts";
 import { type BottomPaneSpot, closeInspectorBlock, openInBottomPane, replaceInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
 import { type Closer, startCloser } from "./closer.ts";
 import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
@@ -29,9 +29,6 @@ interface Caller {
 	blockId?: string;
 	probe?: { server: string; sessionId?: string };
 }
-
-/** What a binding's block is doing. A binding whose state Rex can't tell is Unknown: the check throws. */
-type BindingState = { state: "alive" } | { state: "exited"; exitCode: number } | { state: "gone" } | { state: "stale" };
 
 /** How long a change waits for another process to release a Parent Pi's lock. */
 const PARENT_LOCK_WAIT_MS = 10_000;
@@ -173,7 +170,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
 			throw error;
 		}
 		if (binding.runnerPid !== undefined && process.pid !== undefined && process.pid !== binding.runnerPid) return { state: "stale" };
-		if (process.lastExit) return { state: "exited", exitCode: process.lastExit.exitCode };
+		if (process.lastExit) return { state: "exited", ...process.lastExit };
 		return { state: "alive" };
 	};
 
@@ -378,6 +375,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		closer = startCloser({
 			clock: deps.clock,
 			lingerSeconds: () => deps.settings().lingerSeconds,
+			checkBinding: (binding) => checkBinding(rexOf(), binding),
 			hasEntries() {
 				const { bottom, waiting, others } = readParentState(statePath);
 				return Boolean(bottom) || waiting.length > 0 || others.length > 0;
@@ -385,7 +383,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
 			async liveEntries() {
 				const view = await rexOf().view({ session: parentBlockId });
 				const { bottom, waiting, others } = checkParentState(readParentState(statePath), view, parentBlockId);
-				return [...(bottom ? [bottom] : []), ...waiting, ...others];
+				return { view, entries: [...(bottom ? [bottom] : []), ...waiting, ...others] };
 			},
 			closeEntry: (entry, hint, due) => targetQueue.run(targetKey({ asyncDir: hint.asyncDir, index: hint.childIndex }), async () => {
 				const binding = readBindingFile(entry.binding);

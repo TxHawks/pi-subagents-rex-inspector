@@ -1,9 +1,13 @@
 // The closer: a Parent Pi's poll that closes its inspectors once they've Lingered after their
-// run or child is Finished. Completion comes only from the run's `status.json`, whoever started it.
+// run or child is Finished, or after their runner crashed, unless the focus rule postpones it.
+// One the user left with Ctrl-C or Ctrl-D closes at once. Completion comes only from the run's
+// `status.json`, whoever started it.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Clock } from "../clock.ts";
-import { type InspectorBinding, readBindingFile } from "./binding.ts";
+import type { SessionView } from "../rex/view.ts";
+import { type BindingState, type InspectorBinding, readBindingFile } from "./binding.ts";
+import { applyFocusRule, isFocused, type Postponement } from "./focus-rule.ts";
 import type { StateEntry } from "./parent-state.ts";
 
 /** How often the closer checks its Parent Pi's inspectors. */
@@ -46,14 +50,20 @@ function readTargetFinish(binding: InspectorBinding): TargetFinish {
 	return { state: "finished", finishedAt: endedAt ?? timeOf(status.lastUpdate) };
 }
 
+/** Whether the user left the inspector runner: Ctrl-D exits it with 0, and Ctrl-C kills it (-1, with a `signal:` error). */
+const leftByUser = (exit: { exitCode: number; error?: string }) =>
+	exit.exitCode === 0 || (exit.exitCode === -1 && exit.error?.startsWith("signal:") === true);
+
 export interface CloserDeps {
 	clock: Clock;
 	/** The Parent Pi's current `lingerSeconds`, read at every check. */
 	lingerSeconds(): number | "never";
+	/** What a binding's block is doing, from one `process` call. Throws when Rex can't tell. */
+	checkBinding(binding: InspectorBinding): Promise<BindingState>;
 	/** Whether the Parent Pi's state file has entries (an unlocked read). */
 	hasEntries(): boolean;
-	/** The Parent Pi's entries that count now, from one `session.view`. Throws when Rex can't answer. */
-	liveEntries(): Promise<StateEntry[]>;
+	/** The Parent Pi's entries that count now, and the `session.view` they were checked against. Throws when Rex can't answer. */
+	liveEntries(): Promise<{ view: SessionView; entries: StateEntry[] }>;
 	/**
 	 * Closes an entry's inspector, holding its target's queue and the Parent Pi's lock, if
 	 * `due` still holds for its binding as re-read there.
@@ -76,36 +86,71 @@ export function startCloser(deps: CloserDeps): Closer {
 	let stopped = false;
 	/** When the closer first saw each entry's target Finished, by entry. Kept in memory only, so a reload restarts them. */
 	let firstSeenFinished = new Map<string, number>();
+	/** When the closer noticed each entry's runner had crashed, by entry. Kept in memory only, so a reload restarts them. */
+	let crashNoticed = new Map<string, number>();
+	/** Due inspectors the focus rule kept open, by entry. Kept in memory only, so a reload restarts them. */
+	let postponements = new Map<string, Postponement>();
 
 	const poll = async () => {
-		const entries = await deps.liveEntries().catch(() => undefined);
-		if (!entries) return;
+		const live = await deps.liveEntries().catch(() => undefined);
+		if (!live) return;
+		const { view, entries } = live;
 		const lingerSeconds = deps.lingerSeconds();
 		const seen = new Map<string, number>();
+		const crashed = new Map<string, number>();
+		const postponed = new Map<string, Postponement>();
 		const closes: { entry: StateEntry; hint: InspectorBinding; due(binding: InspectorBinding): boolean }[] = [];
+		const carry = <T>(from: Map<string, T>, to: Map<string, T>, key: string) => {
+			const value = from.get(key);
+			if (value !== undefined) to.set(key, value);
+		};
 		for (const entry of entries) {
 			const hint = readBindingFile(entry.binding);
 			if (hint?.blockId !== entry.blockId) continue;
 			const key = `${entry.binding}#${entry.blockId}`;
 			const finish = readTargetFinish(hint);
-			if (finish.state === "unreadable") {
-				// Skipped: this changes nothing, not even when it was first seen Finished.
-				const firstSeen = firstSeenFinished.get(key);
-				if (firstSeen !== undefined) seen.set(key, firstSeen);
+			let finishedAt: number | undefined;
+			// An unreadable status.json changes nothing, not even when it was first seen Finished.
+			if (finish.state === "unreadable") carry(firstSeenFinished, seen, key);
+			// A target that's no longer Finished drops its countdown: it isn't carried into `seen`.
+			if (finish.state === "finished") {
+				const firstSeen = firstSeenFinished.get(key) ?? clock.now();
+				seen.set(key, firstSeen);
+				finishedAt = finish.finishedAt ?? firstSeen;
+			}
+			const runner = await deps.checkBinding(hint).catch(() => undefined);
+			if (!runner) {
+				// Rex can't tell: nothing closes this time, and nothing is forgotten.
+				carry(crashNoticed, crashed, key);
+				carry(postponements, postponed, key);
 				continue;
 			}
-			// A target that's no longer Finished drops its countdown: it isn't carried into `seen`.
-			if (finish.state !== "finished") continue;
-			const firstSeen = firstSeenFinished.get(key) ?? clock.now();
-			seen.set(key, firstSeen);
+			if (runner.state === "exited" && leftByUser(runner)) {
+				closes.push({ entry, hint, due: () => true });
+				continue;
+			}
+			let crashedAt: number | undefined;
+			if (runner.state === "exited") {
+				crashedAt = crashNoticed.get(key) ?? clock.now();
+				crashed.set(key, crashedAt);
+			}
 			if (lingerSeconds === "never") continue;
-			const finishedAt = finish.finishedAt ?? firstSeen;
-			// Counted from whichever is later: the finish or the last request for the inspector.
-			const due = (binding: InspectorBinding) =>
-				clock.now() >= Math.max(finishedAt, Date.parse(binding.lastRequestedAt)) + lingerSeconds * 1000;
-			if (due(hint)) closes.push({ entry, hint, due });
+			const lingerMs = lingerSeconds * 1000;
+			// Finished: counted from whichever is later, the finish or the last request for the inspector.
+			// Crashed: counted from when the closer noticed. Whichever deadline comes first applies.
+			const due = (binding: InspectorBinding) => {
+				const now = clock.now();
+				return (finishedAt !== undefined && now >= Math.max(finishedAt, Date.parse(binding.lastRequestedAt)) + lingerMs)
+					|| (crashedAt !== undefined && now >= crashedAt + lingerMs);
+			};
+			if (!due(hint)) continue;
+			const focusRule = applyFocusRule(postponements.get(key), isFocused(view, entry.blockId), clock.now());
+			if (focusRule.close) closes.push({ entry, hint, due });
+			else postponed.set(key, focusRule.postponement);
 		}
 		firstSeenFinished = seen;
+		crashNoticed = crashed;
+		postponements = postponed;
 		for (const { entry, hint, due } of closes) {
 			if (stopped) return;
 			await deps.closeEntry(entry, hint, due).catch(() => {});

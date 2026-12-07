@@ -25,6 +25,16 @@ export interface InspectorBinding {
 	lastRequestedAt: string;
 }
 
+/**
+ * What a binding's block is doing. An Exited one's `error` is Rex's, e.g. `signal: interrupt`.
+ * A binding whose state Rex can't tell is Unknown: the check throws.
+ */
+export type BindingState =
+	| { state: "alive" }
+	| { state: "exited"; exitCode: number; error?: string }
+	| { state: "gone" }
+	| { state: "stale" };
+
 export function bindingPath(asyncDir: string, index: number | undefined): string {
 	return join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
 }

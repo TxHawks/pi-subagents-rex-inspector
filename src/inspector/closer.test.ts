@@ -163,3 +163,72 @@ test("asking for an inspector after its run is Finished moves its deadline to 60
 	await h.advance(2_000);
 	expect(h.rex.parentTab()).toBe("pi");
 });
+
+test("an inspector focused at its deadline stays, and closes once it has been unfocused for 30 s", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), { focus: true });
+	writeStatus(run, { state: "complete", endedAt: h.now() });
+
+	await h.advance(120_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	// The user goes back to Pi; the inspector is still visible in the Bottom pane, but unfocused.
+	h.rex.focusBlock(PARENT_BLOCK);
+	await h.advance(29_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	await h.advance(8_000);
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
+});
+
+test("an inspector the user left with Ctrl-C closes at once, even with lingerSeconds \"never\", and the Waiting inspector swaps back", async () => {
+	const h = createHarness(tempRoot, { settings: { piSubagentsRexInspector: { lingerSeconds: "never" } } });
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child, h.launch(child), { focus: true });
+
+	h.rex.exitRunner(h.rex.blockId(`${RUN}-child-0`), -1, "signal: interrupt");
+	await h.advance(2_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toEqual([]);
+	expect(existsSync(bindingOf(child.target.asyncDir, 0))).toBe(false);
+});
+
+test("a crashed inspector stays open for its Linger, counted from when the crash was noticed, then closes", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+
+	h.rex.exitRunner(h.rex.blockId(RUN), 1);
+	// The first check, 2 s on, notices.
+	await h.advance(61_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	await h.advance(1_000);
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
+});
+
+test("a Waiting inspector the user restored by hand stays in its Floating window and closes at its deadline", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const child = h.context({ index: 0 });
+	const run = h.context();
+	await h.plugin().open(child, h.launch(child), {});
+	await h.plugin().open(run, h.launch(run), {});
+	writeStatus(run, { state: "running", steps: [{ status: "complete", endedAt: h.now() }] });
+
+	await h.advance(30_000);
+	h.rex.focusBlock(h.rex.blockId(`${RUN}-child-0`));
+	await h.advance(10_000);
+	h.rex.focusBlock(PARENT_BLOCK);
+	await h.advance(19_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toEqual([{ pane: `${RUN}-child-0`, minimized: false, bounds: [0.55, 0.5, 0.42, 0.45] }]);
+	await h.advance(2_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toEqual([]);
+});
