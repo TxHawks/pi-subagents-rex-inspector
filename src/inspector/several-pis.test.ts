@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { FakeRex } from "../test/fake-rex.ts";
 import { createHarness, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
@@ -149,4 +150,26 @@ test("asking for another Pi's exited inspector closes it, swapping that Pi's pre
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: RUN });
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ parentBlockId: other.env.REX_BLOCK });
 	expect(readJson(other.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+});
+
+test.each([
+	["the user closed", (rex: FakeRex, blockId: string) => rex.closeBlock(blockId), "pi"],
+	["Rex restarted with a shell", (rex: FakeRex, blockId: string) => rex.restartWithShell(blockId), { direction: "vertical", ratio: 0.6, before: "pi", after: RUN }],
+])("asking for another Pi's inspector %s opens a fresh one here, under this Pi", async (_case, kill, firstPiTab) => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	kill(h.rex, h.rex.blockId(RUN));
+	const other = anotherPi(h);
+	await other.startSession();
+	const asked = other.context();
+
+	await other.plugin().open(asked, other.launch(asked), {});
+	const freshBlock = readJson(bindingOf(run.target.asyncDir)).blockId;
+	expect(h.rex.parentTab()).toEqual(firstPiTab);
+	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: RUN });
+	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ parentBlockId: other.env.REX_BLOCK });
+	expect(readJson(other.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+	expect(existsSync(h.stateFile)).toBe(false);
 });
