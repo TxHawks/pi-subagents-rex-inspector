@@ -32,3 +32,26 @@ test("another Pi, and a Pi outside Rex, own a Pi's inspector and report it in an
 			+ `Run state: running\nBinding: ${bindingOf(run.target.asyncDir)}`);
 	}
 });
+
+test("a Pi outside Rex closes a Pi's inspector when it finds rex, and otherwise gets REX_UNAVAILABLE", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const blockId = h.rex.blockId(RUN);
+	const outside = anotherPi(h, { env: {} });
+	await outside.startSession();
+
+	const noRex = outside.context({ env: {} });
+	for (const ask of [() => outside.plugin().status!(noRex), () => outside.plugin().close!(noRex)]) {
+		const result = await ask();
+		expect(result.isError).toBe(true);
+		expect(text(result)).toStartWith("Rex inspector error (REX_UNAVAILABLE): ");
+	}
+	expect(h.rex.parentTab()).toMatchObject({ before: "pi", after: RUN });
+
+	const closed = await outside.plugin().close!(outside.context());
+	expect(text(closed)).toBe(`Closed Rex inspector ${blockId} for async run run-0001. The run continues. The Bottom pane closed.`);
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(h.plugin().owns(run)).toBe(false);
+});
