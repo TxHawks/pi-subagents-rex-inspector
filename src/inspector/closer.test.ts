@@ -211,3 +211,24 @@ test("a crashed inspector stays open for its Linger, counted from when the crash
 	expect(h.rex.parentTab()).toBe("pi");
 	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
 });
+
+test("a Waiting inspector the user restored by hand stays in its Floating window and closes at its deadline", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const child = h.context({ index: 0 });
+	const run = h.context();
+	await h.plugin().open(child, h.launch(child), {});
+	await h.plugin().open(run, h.launch(run), {});
+	writeStatus(run, { state: "running", steps: [{ status: "complete", endedAt: h.now() }] });
+
+	await h.advance(30_000);
+	h.rex.focusBlock(h.rex.blockId(`${RUN}-child-0`));
+	await h.advance(10_000);
+	h.rex.focusBlock(PARENT_BLOCK);
+	await h.advance(19_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toEqual([{ pane: `${RUN}-child-0`, minimized: false, bounds: [0.55, 0.5, 0.42, 0.45] }]);
+	await h.advance(2_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toEqual([]);
+});
