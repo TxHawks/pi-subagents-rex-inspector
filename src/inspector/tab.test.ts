@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { bindingOf, CHILD_0, CHILD_1, createHarness, PARENT_BLOCK, readJson, text, useTempRoots } from "../test/harness.ts";
+import { bindingOf, CHILD_0, CHILD_1, createHarness, PARENT_BLOCK, readJson, RUN, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
 
@@ -122,4 +122,25 @@ test("status says an inspector the user dragged into the Parent Pi's tab, outsid
 	expect(text(await h.plugin().status!(run))).toStartWith(
 		`Rex inspector ${runBlock} is open for async run run-0001, in the Parent Pi's tab.\n`,
 	);
+});
+
+test("with Placement tab, an inspector that exited in the Bottom pane is replaced there, not in a tab", async () => {
+	const before = createHarness(tempRoot);
+	await before.startSession();
+	const run = before.context();
+	await before.plugin().open(run, before.launch(run), {});
+	await before.shutdownSession("reload");
+
+	const h = createHarness(() => before.root, { rex: before.rex, settings: TAB });
+	await h.startSession({ reason: "reload" });
+	const exitedBlock = h.rex.blockId(RUN);
+	h.rex.exitRunner(exitedBlock, 1);
+
+	const result = await h.plugin().open(run, h.launch(run), {});
+	const freshBlock = h.rex.blockId(RUN);
+	expect(freshBlock).not.toBe(exitedBlock);
+	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
+		+ "Replaced an inspector that had exited. ");
+	expect(h.rex.tabs()).toEqual([{ label: "pi", panes: { direction: "vertical", ratio: 0.6, before: "pi", after: RUN } }]);
+	expect(h.rex.floatingWindows()).toEqual([]);
 });
