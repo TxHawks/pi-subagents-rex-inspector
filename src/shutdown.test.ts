@@ -36,3 +36,18 @@ test("quitting Pi closes its inspectors in the Bottom pane, waiting and in a tab
 	expect(other.plugin().owns(child2)).toBe(true);
 	expect(existsSync(other.stateFile)).toBe(true);
 });
+
+test("quitting Pi leaves a stale pane open where it is and removes its binding", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const [run, child0] = [h.context(), h.context({ index: 0 })];
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child0, h.launch(child0), {});
+	h.rex.restartWithShell(h.rex.blockId(RUN));
+
+	await h.shutdownSession("quit");
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: true }]);
+	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
+});
