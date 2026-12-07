@@ -35,9 +35,14 @@ The `placement` setting decides where a new inspector opens, for Run inspectors 
 
 ## Closing
 
+- **Linger.** An inspector closes `lingerSeconds` (60 s) after its run, or for a Child inspector its child, is **Finished**: complete, failed, partial, paused, stopped or rejected. The countdown starts from whichever came later, the finish or the last time any Pi asked for the inspector, so asking for a finished run's inspector gives you the full Linger.
+- Waiting inspectors and inspectors in tabs close by the same rule. When the Bottom pane's inspector closes, the inspector that waited last swaps back, as with `inspector.close`.
+- A run whose `status.json` was deleted counts as Finished from when your Pi noticed. A run that's resumed drops its countdown.
+- **`lingerSeconds: 0`** closes an inspector at the next check, within 2 s of it being Finished. **`"never"`** keeps inspectors open until you close them.
 - **Quitting Pi** closes every inspector its pane opened, wherever it is now: the Bottom pane, Waiting inspectors and inspectors in tabs. Nothing swaps back while they close. A pane Rex restarted with a shell in place of the inspector is left open. This also works when Pi quits because you closed its pane.
-- **`/reload`, `/new`, `/resume` and `/fork`** close nothing. The next Pi in the same pane carries on with the same Bottom pane and Waiting inspectors.
-- Only the Pi in the pane that opened an inspector closes it on quit. Runner children, which run inside that pane, never do.
+- **`/reload`, `/new`, `/resume` and `/fork`** close nothing. The next Pi in the same pane carries on with the same Bottom pane, Waiting inspectors and countdowns.
+- Only the Pi in the pane that opened an inspector closes it, after its Linger or on quit. Other Pis never do, and neither do runner children, though they run inside that pane.
+- **Orphans,** inspectors whose Pi's pane is gone, are never closed automatically. Close them by hand or with `inspector.close` from any Pi.
 
 ## Several Pis
 
@@ -45,7 +50,6 @@ The `placement` setting decides where a new inspector opens, for Run inspectors 
 - **Asking for another Pi's inspector** leaves it where it is: in that Pi's Bottom pane, Waiting or in a tab. With focus requested, it's focused there. Results say `another Pi's` for its spots, and name the Rex session or server when it's not yours.
 - **Closing another Pi's Bottom pane inspector** swaps that Pi's previous inspector back, as it would for that Pi.
 - **If another Pi's inspector has exited, was closed, or no longer runs,** asking for it opens a fresh one under your own Placement.
-- **Orphans,** inspectors whose Pi's pane is gone, stay open until you close them by hand or with `inspector.close` from any Pi.
 
 ## Settings
 
