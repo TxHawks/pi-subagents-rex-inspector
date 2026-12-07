@@ -51,3 +51,19 @@ export async function openInBottomPane(spot: BottomPaneSpot, state: ParentState,
 	if (open.focus) await rex.focusBlock(address, blockId);
 	return { blockId, nowWaiting: old };
 }
+
+/**
+ * Brings a Waiting inspector, minimized or restored, back into the Bottom pane: it swaps
+ * places with the Bottom pane's inspector, which then waits in its Floating window, minimized.
+ */
+export async function swapBackIntoBottomPane(spot: BottomPaneSpot, state: ParentState, entry: StateEntry): Promise<{ nowWaiting?: StateEntry }> {
+	const { rex, address, view } = spot;
+	const displaced = state.bottom!;
+	const layer = locateBlock(view, entry.blockId)?.layer;
+	if (!layer) throw new RexError("NOT_FOUND", `block ${entry.blockId} is not in any window`);
+	await rex.swapBlocks(address, entry.blockId, displaced.blockId);
+	await rex.minimizeLayer(address, layer.layer_id);
+	state.waiting = [...state.waiting.filter((waiting) => waiting.blockId !== entry.blockId), displaced];
+	state.bottom = entry;
+	return { nowWaiting: displaced };
+}

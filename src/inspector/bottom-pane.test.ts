@@ -40,3 +40,47 @@ test.each([
 		others: [],
 	});
 });
+
+test.each([
+	["a minimized one, without focus", false, false],
+	["one the user restored, with focus", true, true],
+])("asking for a Waiting inspector swaps it back, and the one it displaces waits, minimized: %s", async (_case, restored, focus) => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child, h.launch(child), {});
+	const runBlock = h.rex.blockId(RUN);
+	if (restored) h.rex.focusBlock(runBlock);
+
+	const result = await h.plugin().open(run, h.launch(run), { focus });
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toEqual([{ pane: CHILD_0, minimized: true, bounds: WAITING_BOUNDS }]);
+	expect(h.rex.focused()).toBe(focus ? RUN : "pi");
+	expect(text(result)).toBe(`Rex inspector ${runBlock} for async run run-0001 was waiting; swapped it back into the Bottom pane`
+		+ `${focus ? "; focused it" : ""}. Child inspector run-0001 child 0 is now waiting.`);
+	expect(readJson(h.stateFile)).toEqual({
+		bottom: { blockId: runBlock, binding: bindingOf(run.target.asyncDir) },
+		waiting: [{ blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) }],
+		others: [],
+	});
+});
+
+test("status says a Waiting inspector is in a minimized Floating window, or in a Floating window once restored", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child, h.launch(child), {});
+	const runBlock = h.rex.blockId(RUN);
+
+	expect(text(await h.plugin().status!(run))).toStartWith(
+		`Rex inspector ${runBlock} is open for async run run-0001, waiting in a minimized Floating window.\n`,
+	);
+	h.rex.focusBlock(runBlock);
+	expect(text(await h.plugin().status!(run))).toStartWith(
+		`Rex inspector ${runBlock} is open for async run run-0001, in a Floating window.\n`,
+	);
+});
