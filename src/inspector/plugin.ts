@@ -1,4 +1,5 @@
 import type { Clock } from "../clock.ts";
+import { createKeyedQueue } from "../keyed-queue.ts";
 import { createRexClient, type RexAddress, type RexClient, RexError, type Runner } from "../rex/client.ts";
 import { findRex } from "../rex/lookup.ts";
 import { locateBlock } from "../rex/view.ts";
@@ -72,6 +73,7 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 	};
 	/** A new Bottom pane's split ratio, from the current settings: the Parent Pi's share. */
 	const bottomPaneRatio = () => (100 - deps.settings().bottomPanePercent) / 100;
+	const parentQueue = createKeyedQueue();
 	const parentStatePath = (parentBlockId: string) => stateFilePath(deps.stateRoot, parentBlockId);
 
 	/**
@@ -84,12 +86,14 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		address: RexAddress,
 		change: (state: ParentState, spot: BottomPaneSpot) => Promise<T>,
 	): Promise<T> => {
-		const path = parentStatePath(parentBlockId);
-		const view = await rex.view(address);
-		const state = checkParentState(readParentState(path), view, parentBlockId);
-		const value = await change(state, { rex, address, view, parentBlockId });
-		writeParentState(path, state);
-		return value;
+		return parentQueue.run(parentBlockId, async () => {
+			const path = parentStatePath(parentBlockId);
+			const view = await rex.view(address);
+			const state = checkParentState(readParentState(path), view, parentBlockId);
+			const value = await change(state, { rex, address, view, parentBlockId });
+			writeParentState(path, state);
+			return value;
+		});
 	};
 
 	/** True while the binding's block exists; false once Rex says it's gone. */
