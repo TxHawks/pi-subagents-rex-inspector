@@ -27,6 +27,19 @@ test("another Pi, and a Pi outside Rex, own a Pi's inspector and report it in an
 	}
 });
 
+test("another Pi reports a Pi's inspector in a tab as in another Pi's tab", async () => {
+	const h = createHarness(tempRoot, { settings: { piSubagentsRexInspector: { placement: "tab" } } });
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const other = anotherPi(h);
+	await other.startSession();
+
+	expect(text(await other.plugin().status!(other.context()))).toStartWith(
+		`Rex inspector ${h.rex.blockId(RUN)} is open for async run run-0001, in another Pi's tab "run run-0001".\n`,
+	);
+});
+
 test("a Pi outside Rex closes a Pi's inspector when it finds rex, and otherwise gets REX_UNAVAILABLE", async () => {
 	const h = createHarness(tempRoot);
 	await h.startSession();
@@ -102,7 +115,7 @@ test("asking for another Pi's Waiting inspector leaves it there, focusing it onl
 	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: h.rex.blockId(CHILD_0) }, waiting: [{ blockId: runBlock }] });
 });
 
-test("asking for an Orphan's inspector focuses it where it is, and it stays there", async () => {
+test("asking for an Orphan's inspector focuses it where it is, in another Pi's tab, and it stays there", async () => {
 	const h = createHarness(tempRoot);
 	await h.startSession();
 	const run = h.context();
@@ -114,7 +127,7 @@ test("asking for an Orphan's inspector focuses it where it is, and it stays ther
 	const asked = other.context();
 
 	const focused = await other.plugin().open(asked, other.launch(asked), { focus: true });
-	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in tab "pi"; focused it; it stays there.`);
+	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in another Pi's tab "pi"; focused it; it stays there.`);
 	expect(other.rex.focused()).toBe(RUN);
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ blockId: runBlock, parentBlockId: h.env.REX_BLOCK });
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");

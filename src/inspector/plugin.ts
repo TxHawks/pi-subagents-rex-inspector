@@ -201,19 +201,22 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		return otherSession ? `${where} in Rex session "${view.label || view.session_id}"` : where;
 	};
 
-	/** Where the inspector's block is, relative to its Parent Pi: see `describeWhere`. */
+	/**
+	 * Where the inspector's block is, relative to its Parent Pi: see `describeWhere`. Every
+	 * inspector whose Parent Pi isn't the caller, an Orphan's too, reads "another Pi's".
+	 */
 	const spotPhrase = (view: SessionView, spot: { window: ViewWindow; layer: ViewLayer }, binding: InspectorBinding, callerBlockId: string | undefined): string => {
-		const parentWindow = locateBlock(view, binding.parentBlockId)?.window;
-		const quotedTabName = `"${spot.window.label || `Window ${spot.window.window_id.replace(/^window:/, "").slice(0, 8)}`}"`;
-		if (spot.window !== parentWindow) return `in tab ${quotedTabName}`;
 		const own = binding.parentBlockId === callerBlockId;
+		const quotedTabName = `"${spot.window.label || `Window ${spot.window.window_id.replace(/^window:/, "").slice(0, 8)}`}"`;
+		const inTab = own ? `in tab ${quotedTabName}` : `in another Pi's tab ${quotedTabName}`;
+		if (spot.window !== locateBlock(view, binding.parentBlockId)?.window) return inTab;
 		if (spot.layer.kind !== "tiled") {
 			const window = own ? "a" : "another Pi's";
 			return spot.layer.state === "minimized" ? `waiting in ${window} minimized Floating window` : `in ${window} Floating window`;
 		}
 		const bottom = readParentState(parentStatePath(binding.parentBlockId)).bottom;
 		if (bottom?.blockId === binding.blockId) return own ? "in the Bottom pane" : "in another Pi's Bottom pane";
-		return own ? "in the Parent Pi's tab" : `in another Pi's tab ${quotedTabName}`;
+		return own ? "in the Parent Pi's tab" : inTab;
 	};
 
 	/** The Pi asking, for `describeWhere`: its pane and, inside Rex, its server and session. A failed probe names neither. */
