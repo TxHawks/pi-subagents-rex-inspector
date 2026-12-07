@@ -1,6 +1,6 @@
 // The focus rule: an inspector the user is looking at never closes under them. At its
 // deadline, a focused inspector is postponed until it has been unfocused for 30 s in a row.
-import { type SessionView } from "../rex/view.ts";
+import type { SessionView } from "../rex/view.ts";
 
 /** How long a postponed inspector must stay unfocused, in a row, before it closes. */
 const UNFOCUSED_CLOSE_MS = 30_000;

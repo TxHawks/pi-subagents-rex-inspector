@@ -1,5 +1,7 @@
 // The closer: a Parent Pi's poll that closes its inspectors once they've Lingered after their
-// run or child is Finished. Completion comes only from the run's `status.json`, whoever started it.
+// run or child is Finished, or after their runner crashed, unless the focus rule postpones it.
+// One the user left with Ctrl-C or Ctrl-D closes at once. Completion comes only from the run's
+// `status.json`, whoever started it.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Clock } from "../clock.ts";
