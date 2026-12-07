@@ -216,18 +216,24 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 					const staysThere = existing.parentBlockId === parent ? "" : "; it stays there";
 					return result(`Rex inspector ${existing.blockId} for ${targetName(target)} is already open, ${where}${focused}${staysThere}.`);
 				}
-				// Gone or Stale: forget the binding. An exited inspector closes, or is replaced in place, under the lock below.
+				// Gone or Stale: forget the binding. An exited inspector of this Parent Pi closes, or is replaced in place, under the lock below.
 				if (found?.state !== "exited") await forget(existing, path);
 			}
 			const exited = found?.state === "exited" ? existing : undefined;
+			const exitedHere = exited?.parentBlockId === parent ? exited : undefined;
+			if (exited && !exitedHere) {
+				// Another Pi's: close it first under that Pi's lock, so its previous inspector swaps back. Never hold two Parent Pi locks.
+				await changeParentState(exited.parentBlockId, rex, { server: exited.server, session: exited.blockId },
+					(state, spot) => closeInspectorBlock(spot, state, exited.blockId));
+			}
 
 			const address = { session: parent };
 			const { blockId, nowWaiting } = await changeParentState(parent, rex, address, async (state, spot) => {
 				const opening = { binding: path, layout: inspectorLayout(ctx, launch), focus };
-				const inPlace = exited !== undefined && state.bottom?.blockId === exited.blockId;
-				if (exited && !inPlace) await closeInspectorBlock(spot, state, exited.blockId);
+				const inPlace = exitedHere !== undefined && state.bottom?.blockId === exitedHere.blockId;
+				if (exitedHere && !inPlace) await closeInspectorBlock(spot, state, exitedHere.blockId);
 				const placed: { blockId: string; nowWaiting?: StateEntry } = inPlace
-					? await replaceInBottomPane(spot, state, exited.blockId, opening)
+					? await replaceInBottomPane(spot, state, exitedHere.blockId, opening)
 					: await openInBottomPane(spot, state, { ...opening, ratio: bottomPaneRatio() });
 				const runnerPid = await rex.blockProcess(address, placed.blockId).then((process) => process.pid, () => undefined);
 				writeBinding(path, {

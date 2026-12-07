@@ -126,3 +126,27 @@ test("asking for an Orphan's inspector focuses it where it is, and it stays ther
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ blockId: runBlock, parentBlockId: h.env.REX_BLOCK });
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");
 });
+
+test("asking for another Pi's exited inspector closes it, swapping that Pi's previous inspector back, and opens a fresh one here", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(child, h.launch(child), {});
+	await h.plugin().open(run, h.launch(run), {});
+	h.rex.exitRunner(h.rex.blockId(RUN), 1);
+	const other = anotherPi(h);
+	await other.startSession();
+	const asked = other.context();
+
+	const result = await other.plugin().open(asked, other.launch(asked), {});
+	const freshBlock = readJson(bindingOf(run.target.asyncDir)).blockId;
+	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
+		+ "Replaced an inspector that had exited. Closing it does not stop the run.\n");
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
+	expect(h.rex.floatingWindows()).toEqual([]);
+	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) }, waiting: [], others: [] });
+	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: RUN });
+	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ parentBlockId: other.env.REX_BLOCK });
+	expect(readJson(other.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+});

@@ -144,7 +144,7 @@ export function createHarness(makeRoot: () => string, options: {
 	const bin = join(root, "bin");
 	mkdirSync(bin, { recursive: true });
 	writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 99\n", { mode: 0o700 });
-	const env = { REX_BIN_DIR: bin, ...options.env ?? { REX_BLOCK: PARENT_BLOCK } };
+	const env: NodeJS.ProcessEnv = { REX_BIN_DIR: bin, ...options.env ?? { REX_BLOCK: PARENT_BLOCK } };
 	const rex = options.rex ?? createFakeRex();
 	const time = createFakeClock();
 	const fake = createFakePi({ answer: options.answer, settings: options.settings });
