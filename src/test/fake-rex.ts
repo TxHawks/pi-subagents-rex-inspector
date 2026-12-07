@@ -276,14 +276,14 @@ export function createFakeRex() {
 
 	return {
 		runner,
-		/** The panes of the Parent Pi's tab, by block label. */
-		parentTab(): PaneView | undefined {
-			const window = windowOf(PARENT_BLOCK);
+		/** The panes of a Parent Pi's tab (by default the first Pi's), by block label. */
+		parentTab(parentBlockId = PARENT_BLOCK): PaneView | undefined {
+			const window = windowOf(parentBlockId);
 			return window && describe(window.layers[0]!.layout);
 		},
-		/** The Floating windows over the Parent Pi's tab, back to front, by block label. */
-		floatingWindows(): { pane: PaneView; minimized: boolean; bounds: number[] }[] {
-			return (windowOf(PARENT_BLOCK)?.layers ?? []).filter((layer) => layer.kind === "floating")
+		/** The Floating windows over a Parent Pi's tab (by default the first Pi's), back to front, by block label. */
+		floatingWindows(parentBlockId = PARENT_BLOCK): { pane: PaneView; minimized: boolean; bounds: number[] }[] {
+			return (windowOf(parentBlockId)?.layers ?? []).filter((layer) => layer.kind === "floating")
 				.map((layer) => ({ pane: describe(layer.layout), minimized: layer.minimized, bounds: layer.bounds }));
 		},
 		/** The label of the block that receives typing: the active tab's focused block. */
@@ -299,6 +299,13 @@ export function createFakeRex() {
 		},
 		/** The pid of the program a labelled block runs. */
 		runnerPid: (label: string) => labelled(label).pid,
+		/** Another Pi starts in a background tab of its own, at the end; its block and tab are both labelled `label`. Returns its block id, its `REX_BLOCK`. */
+		startPi(label: string): string {
+			const block = newBlock({ block: { label, options: { command: ["pi"] } } });
+			windows.push({ id: id("window"), label, layers: [tiledLayer({ block_id: block.id })], focused: block.id });
+			revision++;
+			return block.id;
+		},
 		/** The user closes a block. */
 		closeBlock(blockId: string) {
 			if (!closeBlock(blockId)) throw new Error(`The fake Rex has no block ${blockId}`);

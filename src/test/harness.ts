@@ -148,6 +148,7 @@ export function createHarness(makeRoot: () => string, options: {
 	const rex = options.rex ?? createFakeRex();
 	const time = createFakeClock();
 	const fake = createFakePi({ answer: options.answer, settings: options.settings });
+	const parentUuid = (env.REX_BLOCK ?? PARENT_BLOCK).replace(/^block:/, "");
 	createExtension({ runner: options.runner ?? rex.runner, env, clock: time.clock, stateRoot: join(root, "state") })(fake.pi);
 	return {
 		...fake,
@@ -157,9 +158,9 @@ export function createHarness(makeRoot: () => string, options: {
 		/** Moves this Pi's fake clock forward. */
 		advance: time.advance,
 		/** The Parent Pi's state file for `REX_BLOCK`. */
-		stateFile: join(root, "state", `${PARENT_BLOCK.replace(/^block:/, "")}.json`),
+		stateFile: join(root, "state", `${parentUuid}.json`),
 		/** The lock directory serializing changes to that state file across processes. */
-		stateLock: join(root, "state", `${PARENT_BLOCK.replace(/^block:/, "")}.lock`),
+		stateLock: join(root, "state", `${parentUuid}.lock`),
 		/** The registered `rex` plugin, as pi-subagents would call it. */
 		plugin(): InspectorPlugin {
 			const plugin = fake.registeredPlugins().find((candidate) => candidate.name === "rex");
