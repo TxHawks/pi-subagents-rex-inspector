@@ -44,9 +44,14 @@ export function readParentState(path: string): ParentState {
 	}
 }
 
+/** Every entry: the Bottom pane's, then the Waiting ones, then the others. */
+export function entriesOf(state: ParentState): StateEntry[] {
+	return [...(state.bottom ? [state.bottom] : []), ...state.waiting, ...state.others];
+}
+
 /** Saves the state atomically, in a mode-0700 directory, or deletes the file once it's empty. */
 export function writeParentState(path: string, state: ParentState): void {
-	if (!state.bottom && state.waiting.length === 0 && state.others.length === 0) {
+	if (entriesOf(state).length === 0) {
 		rmSync(path, { force: true });
 		return;
 	}

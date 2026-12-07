@@ -2,13 +2,13 @@ import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import type { Clock } from "../clock.ts";
 import { createKeyedQueue } from "../keyed-queue.ts";
 import { acquireLock } from "../lock-directory.ts";
-import { type BlockProcess, createRexClient, type RexAddress, type RexClient, RexError, type Runner } from "../rex/client.ts";
+import { type BlockLayout, type BlockProcess, createRexClient, type RexAddress, type RexClient, RexError, type Runner } from "../rex/client.ts";
 import { findRex } from "../rex/lookup.ts";
 import { locateBlock, type SessionView, type ViewLayer, type ViewWindow } from "../rex/view.ts";
 import { bindingPath, type BindingState, deleteBindingFor, type InspectorBinding, readBinding, readBindingFile, writeBinding } from "./binding.ts";
-import { type BottomPaneSpot, closeInspectorBlock, openInBottomPane, replaceInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
+import { type BottomPaneSpot, closeInspectorBlock, type InspectorOpening, openInBottomPane, replaceInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
 import { type Closer, startCloser } from "./closer.ts";
-import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
+import { checkParentState, entriesOf, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
 import type { InspectorSettings } from "./settings.ts";
 import { INSPECTOR_BLOCK_LABEL_PREFIX, openInTab, tabLabel } from "./tab.ts";
 import type { InspectorContext, InspectorLaunch, InspectorParams, InspectorPlugin, InspectorResult } from "./types.ts";
@@ -71,7 +71,7 @@ const blockLabel = (target: Target) =>
 	`${INSPECTOR_BLOCK_LABEL_PREFIX}${target.runId}${target.index === undefined ? "" : `-child-${target.index}`}`;
 
 /** The block layout every inspector opens with: pi-subagents' inspector runner, kept open after it exits. */
-const inspectorLayout = (ctx: InspectorContext, launch: InspectorLaunch) => ({
+const inspectorLayout = (ctx: InspectorContext, launch: InspectorLaunch): BlockLayout => ({
 	block: { flavor: "com.superlogical.terminal.shell", label: blockLabel(ctx.target), options: {
 		shell: "none", command: [launch.executable, ...launch.argv], cwd: ctx.target.status.cwd ?? ctx.cwd,
 		exit: { on_completion: false },
@@ -109,8 +109,9 @@ export interface Inspector {
 
 export function createInspector(deps: InspectorDeps): Inspector {
 	const now = () => new Date(deps.clock.now()).toISOString();
-	const rexFor = (ctx: InspectorContext): RexClient => {
-		const binary = findRex(ctx.env);
+	/** A client for the `rex` that `env` finds: in `$REX_BIN_DIR`, then on `PATH`. */
+	const rexClient = (env: NodeJS.ProcessEnv): RexClient => {
+		const binary = findRex(env);
 		if (!binary) throw new RexError("REX_UNAVAILABLE", "rex was not found in $REX_BIN_DIR or on PATH");
 		return createRexClient(binary, deps.runner);
 	};
@@ -203,8 +204,8 @@ export function createInspector(deps: InspectorDeps): Inspector {
 	/** Where the inspector's block is, relative to its Parent Pi: see `describeWhere`. */
 	const spotPhrase = (view: SessionView, spot: { window: ViewWindow; layer: ViewLayer }, binding: InspectorBinding, callerBlockId: string | undefined): string => {
 		const parentWindow = locateBlock(view, binding.parentBlockId)?.window;
-		const tabLabel = `"${spot.window.label || `Window ${spot.window.window_id.replace(/^window:/, "").slice(0, 8)}`}"`;
-		if (spot.window !== parentWindow) return `in tab ${tabLabel}`;
+		const quotedTabName = `"${spot.window.label || `Window ${spot.window.window_id.replace(/^window:/, "").slice(0, 8)}`}"`;
+		if (spot.window !== parentWindow) return `in tab ${quotedTabName}`;
 		const own = binding.parentBlockId === callerBlockId;
 		if (spot.layer.kind !== "tiled") {
 			const window = own ? "a" : "another Pi's";
@@ -212,7 +213,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		}
 		const bottom = readParentState(parentStatePath(binding.parentBlockId)).bottom;
 		if (bottom?.blockId === binding.blockId) return own ? "in the Bottom pane" : "in another Pi's Bottom pane";
-		return own ? "in the Parent Pi's tab" : `in another Pi's tab ${tabLabel}`;
+		return own ? "in the Parent Pi's tab" : `in another Pi's tab ${quotedTabName}`;
 	};
 
 	/** The Pi asking, for `describeWhere`: its pane and, inside Rex, its server and session. A failed probe names neither. */
@@ -226,7 +227,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		const { target } = ctx;
 		const focus = params.focus === true;
 		try {
-			const rex = rexFor(ctx);
+			const rex = rexClient(ctx.env);
 			const probe = await rex.whoami().catch((error: unknown) => {
 				throw new RexError("REX_UNAVAILABLE", error instanceof Error ? error.message : String(error));
 			});
@@ -269,7 +270,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
 			const address = { session: parent };
 			const tab = deps.settings().placement === "tab" ? tabLabel(target) : undefined;
 			const { blockId, nowWaiting, inPlace } = await changeParentState(parent, rex, address, async (state, spot) => {
-				const opening = { binding: path, layout: inspectorLayout(ctx, launch), focus };
+				const opening: InspectorOpening = { binding: path, layout: inspectorLayout(ctx, launch), focus };
 				// An exited inspector in this Pi's Bottom pane is replaced there, whatever the Placement.
 				const inPlace = exitedHere !== undefined && state.bottom?.blockId === exitedHere.blockId;
 				if (exitedHere && !inPlace) await closeInspectorBlock(spot, state, exitedHere.blockId);
@@ -316,7 +317,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		if (!binding) return result(`No Rex inspector binding exists for ${targetName(target)}.`);
 		const path = bindingPath(target.asyncDir, target.index);
 		try {
-			const rex = rexFor(ctx);
+			const rex = rexClient(ctx.env);
 			const found = await checkBinding(rex, binding);
 			if (found.state === "gone") {
 				await forget(binding, path);
@@ -339,11 +340,13 @@ export function createInspector(deps: InspectorDeps): Inspector {
 	};
 
 	const closeParentPiInspectors = async (env: NodeJS.ProcessEnv, parentBlockId: string) => {
-		const binary = findRex(env);
-		if (!binary) return;
-		const rex = createRexClient(binary, deps.runner);
-		const { bottom, waiting, others } = readParentState(parentStatePath(parentBlockId));
-		await Promise.allSettled([...(bottom ? [bottom] : []), ...waiting, ...others].map(async (entry) => {
+		let rex: RexClient;
+		try {
+			rex = rexClient(env);
+		} catch {
+			return; // Without rex there's nothing this Pi can close.
+		}
+		await Promise.allSettled(entriesOf(readParentState(parentStatePath(parentBlockId))).map(async (entry) => {
 			const hint = readBindingFile(entry.binding);
 			if (hint?.blockId !== entry.blockId) return;
 			await targetQueue.run(targetKey({ asyncDir: hint.asyncDir, index: hint.childIndex }), async () => {
@@ -367,28 +370,19 @@ export function createInspector(deps: InspectorDeps): Inspector {
 	const startParentPiCloser = (env: NodeJS.ProcessEnv, parentBlockId: string) => {
 		stopCloser();
 		const statePath = parentStatePath(parentBlockId);
-		const rexOf = () => {
-			const binary = findRex(env);
-			if (!binary) throw new RexError("REX_UNAVAILABLE", "rex was not found in $REX_BIN_DIR or on PATH");
-			return createRexClient(binary, deps.runner);
-		};
 		closer = startCloser({
 			clock: deps.clock,
 			lingerSeconds: () => deps.settings().lingerSeconds,
-			checkBinding: (binding) => checkBinding(rexOf(), binding),
-			hasEntries() {
-				const { bottom, waiting, others } = readParentState(statePath);
-				return Boolean(bottom) || waiting.length > 0 || others.length > 0;
-			},
+			checkBinding: (binding) => checkBinding(rexClient(env), binding),
+			hasEntries: () => entriesOf(readParentState(statePath)).length > 0,
 			async liveEntries() {
-				const view = await rexOf().view({ session: parentBlockId });
-				const { bottom, waiting, others } = checkParentState(readParentState(statePath), view, parentBlockId);
-				return { view, entries: [...(bottom ? [bottom] : []), ...waiting, ...others] };
+				const view = await rexClient(env).view({ session: parentBlockId });
+				return { view, entries: entriesOf(checkParentState(readParentState(statePath), view, parentBlockId)) };
 			},
 			closeEntry: (entry, hint, due) => targetQueue.run(targetKey({ asyncDir: hint.asyncDir, index: hint.childIndex }), async () => {
 				const binding = readBindingFile(entry.binding);
 				if (binding?.blockId !== entry.blockId || !due(binding)) return;
-				const rex = rexOf();
+				const rex = rexClient(env);
 				const found = await checkBinding(rex, binding);
 				if (found.state === "gone" || found.state === "stale") {
 					await forget(binding, entry.binding);
@@ -418,7 +412,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
 			if (!binding) return result(`No Rex inspector binding exists for ${targetName(target)}.`);
 			const path = bindingPath(target.asyncDir, target.index);
 			try {
-				const rex = rexFor(ctx);
+				const rex = rexClient(ctx.env);
 				const found = await checkBinding(rex, binding);
 				const name = targetName(target);
 				let line: string;
