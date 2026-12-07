@@ -1,7 +1,7 @@
 // Test doubles for the extension entry, the package's one test seam.
 // Each test builds its own harness, so tests share nothing and run concurrently.
 import { afterAll, beforeAll } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -10,12 +10,15 @@ import { createExtension } from "../index.ts";
 import {
 	INSPECTOR_REGISTER_EVENT,
 	type InspectorContext,
+	type InspectorLaunch,
 	type InspectorPlugin,
 	type InspectorRegistrationRequest,
+	type InspectorResult,
 } from "../inspector/types.ts";
 import type { Runner } from "../rex/client.ts";
+import { createFakeRex, type FakeRex, PARENT_BLOCK } from "./fake-rex.ts";
 
-export const PARENT_BLOCK = "block:0190a0b1-0000-7000-8000-000000000001";
+export { PARENT_BLOCK } from "./fake-rex.ts";
 
 /**
  * Call once at the top level of a test file. Returns a function that makes a fresh
@@ -119,29 +122,40 @@ export function createFakePi(options: { answer?: RegistrationAnswer; settings?: 
 	};
 }
 
-const noRex: Runner = async (_binary, args) => {
-	throw new Error(`This test has no fake Rex, but the plugin ran: rex ${args.join(" ")}`);
-};
+/** The text of a plugin result. */
+export const text = (result: InspectorResult) => result.content.map((part) => part.type === "text" ? part.text : "").join("");
 
 /**
- * One Pi process running the extension: a fake `pi`, its env, a fake clock and a
- * state root in a fresh temp directory. Several harnesses sharing a runner act as several Pis.
+ * One Pi process running the extension: a fake `pi`, its env, a fake Rex, a fake clock and
+ * a state root in a fresh temp directory. The env's `REX_BIN_DIR` holds a placeholder `rex`
+ * so the plugin finds it; the fake Rex answers in its place. Several harnesses sharing one
+ * fake Rex act as several Pis. A `runner` replaces the fake Rex, e.g. with a broken Rex.
  */
 export function createHarness(makeRoot: () => string, options: {
 	env?: NodeJS.ProcessEnv;
 	settings?: Record<string, unknown>;
 	answer?: RegistrationAnswer;
+	rex?: FakeRex;
 	runner?: Runner;
 } = {}) {
 	const root = makeRoot();
-	const env = options.env ?? { REX_BLOCK: PARENT_BLOCK };
+	const bin = join(root, "bin");
+	mkdirSync(bin);
+	writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 99\n", { mode: 0o700 });
+	const env = { REX_BIN_DIR: bin, ...options.env ?? { REX_BLOCK: PARENT_BLOCK } };
+	const rex = options.rex ?? createFakeRex();
 	const time = createFakeClock();
 	const fake = createFakePi({ answer: options.answer, settings: options.settings });
-	createExtension({ runner: options.runner ?? noRex, env, clock: time.clock, stateRoot: join(root, "state") })(fake.pi);
+	createExtension({ runner: options.runner ?? rex.runner, env, clock: time.clock, stateRoot: join(root, "state") })(fake.pi);
 	return {
 		...fake,
 		env,
 		root,
+		rex,
+		/** Moves this Pi's fake clock forward. */
+		advance: time.advance,
+		/** The Parent Pi's state file for `REX_BLOCK`. */
+		stateFile: join(root, "state", `${PARENT_BLOCK.replace(/^block:/, "")}.json`),
 		/** The registered `rex` plugin, as pi-subagents would call it. */
 		plugin(): InspectorPlugin {
 			const plugin = fake.registeredPlugins().find((candidate) => candidate.name === "rex");
@@ -151,10 +165,22 @@ export function createHarness(makeRoot: () => string, options: {
 		/** An inspector context for a run under this test's root, as pi-subagents builds it. */
 		context(target: { runId?: string; index?: number; env?: NodeJS.ProcessEnv } = {}): InspectorContext {
 			const runId = target.runId ?? "run-0001";
+			const asyncDir = join(root, "runs", runId);
+			mkdirSync(asyncDir, { recursive: true });
 			return {
 				cwd: root,
 				env: target.env ?? env,
-				target: { runId, asyncDir: join(root, "runs", runId), index: target.index, status: { state: "running", cwd: root } },
+				target: { runId, asyncDir, index: target.index, status: { state: "running", cwd: join(root, "project") } },
+			};
+		},
+		/** The inspector runner launch pi-subagents passes to `open`. */
+		launch(context: InspectorContext, allowed: { steer?: boolean; stop?: boolean } = {}): InspectorLaunch {
+			const { runId, asyncDir, index } = context.target;
+			const argv = ["/pi-subagents/inspector-runner.mjs", "--async-dir", asyncDir, "--run-id", runId,
+				...(index === undefined ? [] : ["--index", String(index)])];
+			return {
+				executable: "/usr/local/bin/node", argv, displayCommand: `node ${argv.join(" ")}`,
+				allowSteer: allowed.steer ?? true, allowStop: allowed.stop ?? true, sessionRoots: [],
 			};
 		},
 	};

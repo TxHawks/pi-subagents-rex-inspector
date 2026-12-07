@@ -1,185 +1,199 @@
 import { expect, test } from "bun:test";
-import { createInspector } from "./plugin.ts";
-import type { InspectorContext, InspectorLaunch } from "./types.ts";
-import type { Runner } from "../rex/client.ts";
-import { createFakeClock } from "../test/harness.ts";
+import { existsSync, readFileSync, statSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { FAKE_REX_SERVER } from "../test/fake-rex.ts";
+import { createHarness, PARENT_BLOCK, text, useTempRoots } from "../test/harness.ts";
 
-const context: InspectorContext = {
-	cwd: "/parent", env: { REX_BLOCK: "parent" },
-	target: { runId: "run", asyncDir: "/runs/run", status: { state: "running", cwd: "/child" } },
-};
-const launch: InspectorLaunch = {
-	executable: "/bin/node", argv: ["/inspector.js", "argument with spaces", "--flag"], displayCommand: "ignored",
-	allowSteer: true, allowStop: true, sessionRoots: [],
-};
-function harness(failure?: "probe" | "close") {
-	const commands: string[][] = [];
-	const live = new Set<string>(["parent", "foreign"]);
-	const exited = new Set<string>();
-	let next = 0;
-	const runner: Runner = async (_binary, args) => {
-		commands.push(args);
-		if (args.includes("split")) {
-			const id = `pane-${++next}`;
-			live.add(id);
-			return { code: 0, stdout: JSON.stringify({ block_ids: [id] }), stderr: "" };
-		}
-		if (args.includes("ls")) return { code: 0, stdout: [...live].join("\n"), stderr: "" };
-		if (failure === "probe" && args.includes("process")) throw new Error("Probe unavailable");
-		if (failure === "close" && args.includes("close")) return { code: 1, stdout: "", stderr: "Close unavailable" };
-		if (args.includes("process")) return {
-			code: 0, stdout: JSON.stringify({ last_exit: exited.has(args[8]!) ? { exit_code: 0 } : null }), stderr: "",
-		};
-		if (args.includes("close") && !live.delete(args[5]!)) return { code: 1, stdout: "", stderr: "Block not found" };
-		return { code: 0, stdout: "", stderr: "" };
-	};
-	return { ...createInspector({ lookup: () => "/bin/rex", runner, clock: createFakeClock().clock }), commands, live, exited };
-}
+const tempRoot = useTempRoots();
 
-test("inspector opens launch argv unchanged in a right split and focuses on request", async () => {
-	const h = harness();
-	expect(h.plugin.available(context)).toBe(true);
-	const result = await h.plugin.open(context, launch, { focus: true });
-	expect(result.isError).not.toBe(true);
-	expect(h.commands[0]).toEqual([
-		"--autostart=false", "--timeout", "3s", "split", "-s", "parent", "-b", "parent", "--split=right",
-		"--ratio", "40", "--focus=false", "--label", "pi-inspector-run", "-c", "/child", "--shell=none",
-		"--keep-open", "--json", "--", "/bin/node", "/inspector.js", "argument with spaces", "--flag",
-	]);
-	expect(h.commands[1]).toEqual(["--autostart=false", "--timeout", "3s", "block", "focus", "pane-1", "-s", "parent"]);
-	expect(h.plugin.owns(context)).toBe(true);
-});
+const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
-test("an existing inspector is reused and later indexes stack below it", async () => {
-	const h = harness();
-	await h.plugin.open(context, launch, {});
-	await h.plugin.open(context, launch, {});
-	const step = { ...context, target: { ...context.target, index: 0 } };
-	await h.plugin.open(step, launch, { focus: false });
-	const splits = h.commands.filter((args) => args.includes("split"));
-	expect(splits).toHaveLength(2);
-	expect(splits[1]).toContain("--split=below");
-	expect(splits[1]!.slice(6, 11)).toEqual(["-b", "pane-1", "--split=below", "--ratio", "50"]);
-	expect(h.commands.some((args) => args.includes("focus"))).toBe(false);
-	expect(h.plugin.owns(step)).toBe(true);
-});
+test("the first inspector opens in a new Bottom pane under Pi's pane, leaving focus alone", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context();
+	const result = await h.plugin().open(context, h.launch(context, { steer: true, stop: false }), {});
 
-test("status observes missing panes and close leaves unowned panes and runs alone", async () => {
-	const h = harness();
-	await h.plugin.close!(context);
-	expect(h.commands).toEqual([]);
-	await h.plugin.open(context, launch, {});
-	expect((await h.plugin.status!(context)).content).toEqual([{ type: "text", text: "Rex inspector pane-1 is open." }]);
-	await h.plugin.close!(context);
-	expect(h.plugin.owns(context)).toBe(false);
-	expect(h.live).toEqual(new Set(["parent", "foreign"]));
-	await h.plugin.open(context, launch, {});
-	h.live.delete("pane-2");
-	expect((await h.plugin.status!(context)).content).toEqual([{ type: "text", text: "Rex inspector is closed." }]);
-	expect(h.plugin.owns(context)).toBe(false);
-	expect(h.commands.filter((args) => args.includes("close"))).toEqual([
-		["--autostart=false", "--timeout", "3s", "block", "close", "pane-1", "-s", "parent"],
-	]);
-});
-
-test("concurrent opens share one pane and a missing pane can reopen", async () => {
-	const h = harness();
-	await Promise.all([h.plugin.open(context, launch, {}), h.plugin.open(context, launch, {})]);
-	expect(h.commands.filter((args) => args.includes("split"))).toHaveLength(1);
-	h.live.delete("pane-1");
-	await h.plugin.open(context, launch, {});
-	const splits = h.commands.filter((args) => args.includes("split"));
-	expect(splits[1]).toContain("--split=right");
-	expect(h.live.has("pane-2")).toBe(true);
-});
-
-test("closing a pane already removed by the user releases its ownership", async () => {
-	const h = harness();
-	await h.plugin.open(context, launch, {});
-	h.live.delete("pane-1");
-	expect((await h.plugin.close!(context)).isError).not.toBe(true);
-	expect(h.plugin.owns(context)).toBe(false);
-});
-
-test("opening an exited inspector starts a fresh runner", async () => {
-	const h = harness();
-	await h.plugin.open(context, launch, {});
-	h.exited.add("pane-1");
-	await h.plugin.open(context, launch, {});
-	expect(h.live).toEqual(new Set(["parent", "foreign", "pane-2"]));
-});
-
-test("a failed state probe preserves the existing inspector", async () => {
-	const h = harness("probe");
-	await h.plugin.open(context, launch, {});
-	expect((await h.plugin.open(context, launch, {})).isError).not.toBe(true);
-	expect(h.commands.filter((args) => args.includes("split"))).toHaveLength(1);
-	expect(h.plugin.owns(context)).toBe(true);
-	await h.shutdown();
-});
-
-test("an exited pane whose close fails remains owned and reports the error", async () => {
-	const h = harness("close");
-	await h.plugin.open(context, launch, {});
-	h.exited.add("pane-1");
-	expect((await h.plugin.open(context, launch, {})).isError).toBe(true);
-	expect(h.commands.filter((args) => args.includes("split"))).toHaveLength(1);
-	expect(h.plugin.owns(context)).toBe(true);
-	await h.shutdown();
-});
-
-test("parent shutdown closes every tracked inspector", async () => {
-	const h = harness();
-	await h.plugin.open(context, launch, {});
-	await h.plugin.open({ ...context, target: { ...context.target, index: 1 } }, launch, {});
-	await h.shutdown();
-	expect(h.live).toEqual(new Set(["parent", "foreign"]));
-	expect(h.plugin.owns(context)).toBe(false);
-	expect((await h.plugin.open(context, launch, {})).isError).toBe(true);
-});
-
-test("shutdown waits for an in-flight split and closes its returned block", async () => {
-	let release!: (result: { code: number; stdout: string; stderr: string }) => void;
-	let started!: () => void;
-	const splitting = new Promise<void>((resolve) => { started = resolve; });
-	const closed: string[] = [];
-	const h = createInspector({
-		lookup: () => "rex", clock: createFakeClock().clock,
-		runner: async (_binary, args) => {
-			if (args.includes("split")) {
-				started();
-				return new Promise((resolve) => { release = resolve; });
-			}
-			if (args.includes("close")) closed.push(args[5]!);
-			return { code: 0, stdout: "", stderr: "" };
-		},
+	const label = "pi-inspector-run-0001";
+	const blockId = h.rex.blockId(label);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: label });
+	expect(h.rex.focused()).toBe("pi");
+	expect(h.rex.block(label)).toEqual({
+		command: ["/usr/local/bin/node", "/pi-subagents/inspector-runner.mjs", "--async-dir", context.target.asyncDir, "--run-id", "run-0001"],
+		cwd: join(h.root, "project"),
+		keepOpen: true,
 	});
-	const opened = h.plugin.open(context, launch, {});
-	await splitting;
-	const closing = h.shutdown();
-	release({ code: 0, stdout: '{"block_ids":["late-pane"]}', stderr: "" });
-	await Promise.all([opened, closing]);
-	expect(closed).toEqual(["late-pane"]);
-	expect(h.plugin.owns(context)).toBe(false);
+	expect(result.isError).toBeUndefined();
+	expect(text(result)).toBe(
+		`Opened read-only Rex inspector ${blockId} for async run run-0001 in the Bottom pane. Closing it does not stop the run.\n`
+		+ "Controls inside the inspector: steer <message>, status.",
+	);
+	const bindingPath = join(context.target.asyncDir, "inspectors", "rex.json");
+	expect(readJson(bindingPath)).toEqual({
+		schemaVersion: 1,
+		kind: "rex-inspector",
+		runId: "run-0001",
+		asyncDir: context.target.asyncDir,
+		command: h.launch(context).displayCommand,
+		blockId,
+		parentBlockId: PARENT_BLOCK,
+		server: FAKE_REX_SERVER,
+		rexVersion: "1.0.2-preview.1",
+		openedAt: "2026-12-07T12:00:00.000Z",
+		lastRequestedAt: "2026-12-07T12:00:00.000Z",
+	});
+	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId, binding: bindingPath }, waiting: [], others: [] });
 });
 
-test("inspector shutdown gives up after its 5 s grace when Rex hangs", async () => {
-	let closing = false;
-	let stopped = false;
-	const time = createFakeClock();
-	const h = createInspector({
-		lookup: () => "rex", clock: time.clock,
-		runner: async (_binary, args) => {
-			if (args.includes("split")) return { code: 0, stdout: '{"block_ids":["hung-pane"]}', stderr: "" };
-			closing = true;
-			return new Promise(() => {});
-		},
+test("a child inspector asked for with focus opens focused, with its own label and binding", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context({ index: 2 });
+	const result = await h.plugin().open(context, h.launch(context), { focus: true });
+
+	const label = "pi-inspector-run-0001-child-2";
+	expect(h.rex.focused()).toBe(label);
+	expect(text(result)).toBe(
+		`Opened read-only Rex inspector ${h.rex.blockId(label)} for async run run-0001 child 2 in the Bottom pane. `
+		+ "Closing it does not stop the run.\nControls inside the inspector: type guidance, steer <message>, stop, status.",
+	);
+	expect(readJson(join(context.target.asyncDir, "inspectors", "rex-2.json"))).toMatchObject({
+		childIndex: 2,
+		lastFocusedAt: "2026-12-07T12:00:00.000Z",
 	});
-	await h.plugin.open(context, launch, {});
-	const stopping = h.shutdown().then(() => { stopped = true; });
-	await time.advance(4_999);
-	expect(closing).toBe(true);
-	expect(stopped).toBe(false);
-	await time.advance(1);
-	await stopping;
+});
+
+test.each([
+	["rex can't be found", { REX_BLOCK: PARENT_BLOCK }, undefined],
+	["the Rex server isn't running", undefined, "no Rex server is running at /tmp/rex.sock, and autostart is disabled"],
+])("open returns REX_UNAVAILABLE when %s", async (_case, env, serverDown) => {
+	const h = createHarness(tempRoot, serverDown ? { runner: async () => ({ code: 4, stdout: "", stderr: `Error: ${serverDown}\n` }) } : {});
+	await h.startSession();
+	const context = h.context({ env });
+	const result = await h.plugin().open(context, h.launch(context), {});
+
+	expect(result.isError).toBe(true);
+	expect(text(result)).toStartWith("Rex inspector error (REX_UNAVAILABLE): ");
+	expect(h.plugin().owns(context)).toBe(false);
+	expect(h.rex.parentTab()).toBe("pi");
+});
+
+test("owns is true only for the run and child its binding names, however the run directory is reached", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context();
+	await h.plugin().open(context, h.launch(context), {});
+	const linked = join(h.root, "linked-run");
+	symlinkSync(context.target.asyncDir, linked);
+
+	expect(h.plugin().owns(context)).toBe(true);
+	expect(h.plugin().owns({ ...context, target: { ...context.target, asyncDir: linked } })).toBe(true);
+	expect(h.plugin().owns(h.context({ index: 0 }))).toBe(false);
+	expect(h.plugin().owns(h.context({ runId: "run-0002" }))).toBe(false);
+});
+
+test("asking again for the inspector in the Bottom pane leaves it there, focusing it only when asked", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context();
+	const label = "pi-inspector-run-0001";
+	await h.plugin().open(context, h.launch(context), {});
+	const blockId = h.rex.blockId(label);
+	const bindingPath = join(context.target.asyncDir, "inspectors", "rex.json");
+
+	await h.advance(5_000);
+	const again = await h.plugin().open(context, h.launch(context), {});
+	expect(text(again)).toBe(`Rex inspector ${blockId} for async run run-0001 is already open, in the Bottom pane.`);
+	expect(h.rex.focused()).toBe("pi");
+	expect(readJson(bindingPath)).toMatchObject({ lastRequestedAt: "2026-12-07T12:00:05.000Z" });
+	expect(readJson(bindingPath).lastFocusedAt).toBeUndefined();
+
+	await h.advance(5_000);
+	const focused = await h.plugin().open(context, h.launch(context), { focus: true });
+	expect(text(focused)).toBe(`Rex inspector ${blockId} for async run run-0001 is already open, in the Bottom pane; focused it.`);
+	expect(h.rex.focused()).toBe(label);
+	expect(readJson(bindingPath)).toMatchObject({
+		openedAt: "2026-12-07T12:00:00.000Z",
+		lastRequestedAt: "2026-12-07T12:00:10.000Z",
+		lastFocusedAt: "2026-12-07T12:00:10.000Z",
+	});
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: label });
+});
+
+test("status reports an open inspector, then one the user closed, and changes nothing", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context();
+	await h.plugin().open(context, h.launch(context), {});
+	const blockId = h.rex.blockId("pi-inspector-run-0001");
+	const bindingPath = join(context.target.asyncDir, "inspectors", "rex.json");
+	const binding = readJson(bindingPath);
+
+	expect(text(await h.plugin().status!(context))).toBe(
+		`Rex inspector ${blockId} is open for async run run-0001, in the Bottom pane.\nRun state: running\nBinding: ${bindingPath}`,
+	);
+	h.rex.closeBlock(blockId);
+	const gone = await h.plugin().status!(context);
+	expect(gone.isError).toBeUndefined();
+	expect(text(gone)).toBe(
+		`Rex inspector ${blockId} for async run run-0001 no longer exists.\nRun state: running\nBinding: ${bindingPath}`,
+	);
+	expect(readJson(bindingPath)).toEqual(binding);
+	expect(readJson(h.stateFile).bottom.blockId).toBe(blockId);
+});
+
+test("closing the Bottom pane's inspector closes the Bottom pane and removes its binding and state", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context();
+	await h.plugin().open(context, h.launch(context), {});
+	const blockId = h.rex.blockId("pi-inspector-run-0001");
+	expect(statSync(dirname(h.stateFile)).mode & 0o777).toBe(0o700);
+
+	const closed = await h.plugin().close!(context);
+	expect(text(closed)).toBe(`Closed Rex inspector ${blockId} for async run run-0001. The run continues. The Bottom pane closed.`);
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(h.plugin().owns(context)).toBe(false);
+	expect(existsSync(join(context.target.asyncDir, "inspectors", "rex.json"))).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
+});
+
+test("closing an inspector the user already closed removes its binding", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context();
+	await h.plugin().open(context, h.launch(context), {});
+	const blockId = h.rex.blockId("pi-inspector-run-0001");
+	h.rex.closeBlock(blockId);
+
+	const closed = await h.plugin().close!(context);
+	expect(text(closed)).toBe(`Rex inspector ${blockId} for async run run-0001 was already closed; removed its binding.`);
+	expect(h.plugin().owns(context)).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
+});
+
+test("close reaches the inspector through its own block after the Parent Pi's pane is gone", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context();
+	await h.plugin().open(context, h.launch(context), {});
+	h.rex.closeBlock(PARENT_BLOCK);
+
+	const closed = await h.plugin().close!(context);
+	expect(closed.isError).toBeUndefined();
+	expect(() => h.rex.blockId("pi-inspector-run-0001")).toThrow();
+	expect(h.plugin().owns(context)).toBe(false);
+});
+
+test.each([
+	["the env var beats settings", { PI_SUBAGENTS_REX_INSPECTOR_BOTTOM_PANE_PERCENT: "30" }, { bottomPanePercent: 25 }, 0.7],
+	["settings beat the default", {}, { bottomPanePercent: 25 }, 0.75],
+	["the default is 40%", {}, {}, 0.6],
+])("the Bottom pane's height: %s", async (_case, env, namespace, ratio) => {
+	const h = createHarness(tempRoot, { env: { REX_BLOCK: PARENT_BLOCK, ...env }, settings: { piSubagentsRexInspector: namespace } });
+	await h.startSession();
+	const context = h.context();
+	await h.plugin().open(context, h.launch(context), {});
+
+	expect(h.rex.parentTab()).toMatchObject({ direction: "vertical", ratio, before: "pi" });
 });

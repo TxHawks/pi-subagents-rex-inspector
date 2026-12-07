@@ -1,13 +1,6 @@
 import { expect, test } from "bun:test";
 import { resolveSettings } from "./settings.ts";
 
-test("an env var beats the settings value, which beats the default", () => {
-	expect(resolveSettings(
-		{ PI_SUBAGENTS_REX_INSPECTOR_PLACEMENT: "tab" },
-		{ placement: "bottom-pane", bottomPanePercent: 30 },
-	)).toEqual({ settings: { placement: "tab", bottomPanePercent: 30, lingerSeconds: 60 }, problems: [] });
-});
-
 test("env values are trimmed, empty counts as unset, and matching is case-sensitive", () => {
 	const { settings, problems } = resolveSettings({
 		PI_SUBAGENTS_REX_INSPECTOR_PLACEMENT: "Tab",
