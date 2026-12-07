@@ -162,6 +162,28 @@ test("an inspector moved from the Bottom pane to a tab is tracked as another ins
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
 });
 
+test("an inspector moved to another Rex session stays this Pi's, and closing it leaves the Bottom pane and Waiting inspectors alone", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const [run, child0, child1] = [h.context(), h.context({ index: 0 }), h.context({ index: 1 })];
+	await h.plugin().open(run, h.launch(run), {});
+	const runBlock = h.rex.blockId(RUN);
+	h.rex.moveToAnotherSession(runBlock);
+	await h.plugin().open(child0, h.launch(child0), {});
+	await h.plugin().open(child1, h.launch(child1), {});
+	expect(readJson(h.stateFile)).toEqual({
+		bottom: { blockId: h.rex.blockId(CHILD_1), binding: bindingOf(child1.target.asyncDir, 1) },
+		waiting: [{ blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child0.target.asyncDir, 0) }],
+		others: [{ blockId: runBlock, binding: bindingOf(run.target.asyncDir) }],
+	});
+
+	await h.plugin().close!(run);
+	const closed = await h.plugin().close!(child1);
+	expect(text(closed)).toEndWith(" Child inspector run-0001 child 0 swapped back into the Bottom pane.");
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
+	expect(h.rex.floatingWindows()).toEqual([]);
+});
+
 test("a Waiting inspector moved to a tab doesn't swap back when the Bottom pane's inspector closes", async () => {
 	const h = createHarness(tempRoot);
 	await h.startSession();

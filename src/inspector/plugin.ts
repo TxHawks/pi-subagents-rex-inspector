@@ -140,23 +140,6 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		});
 
 	/**
-	 * Runs `change` on a Parent Pi's state, checked live against Rex through `address` (any
-	 * block in the Parent Pi's session), then saves what `change` left in it.
-	 */
-	const changeParentState = <T>(
-		parentBlockId: string,
-		rex: RexClient,
-		address: RexAddress,
-		change: (state: ParentState, spot: BottomPaneSpot) => Promise<T>,
-	): Promise<T> => withParentLock(parentBlockId, async (statePath) => {
-		const view = await rex.view(address);
-		const state = checkParentState(readParentState(statePath), view, parentBlockId);
-		const value = await change(state, { rex, address, view, parentBlockId });
-		writeParentState(statePath, state);
-		return value;
-	});
-
-	/**
 	 * What the binding's block is doing, from one `process` call. Throws when Rex can't
 	 * answer: the binding's state is then unknown.
 	 */
@@ -174,6 +157,40 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		if (process.lastExit) return { state: "exited", ...process.lastExit };
 		return { state: "alive" };
 	};
+
+	/** Whether Rex says the binding's block is gone. One Rex can't check isn't. */
+	const isGone = (rex: RexClient, binding: InspectorBinding): Promise<boolean> =>
+		checkBinding(rex, binding).then((found) => found.state === "gone", () => false);
+
+	/**
+	 * A view of the Parent Pi's session, on `address`'s server. Once the Parent Pi's pane is
+	 * gone there's no such session, so it's a view of the session `address` reaches instead.
+	 */
+	const parentPiView = async (rex: RexClient, parentBlockId: string, address: RexAddress): Promise<SessionView> => {
+		try {
+			return await rex.view({ server: address.server, session: parentBlockId });
+		} catch (error) {
+			if (error instanceof RexError && error.code === "NOT_FOUND") return rex.view(address);
+			throw error;
+		}
+	};
+
+	/**
+	 * Runs `change` on a Parent Pi's state, checked live against a view of the Parent Pi's
+	 * session, then saves what `change` left in it. `change` acts in Rex through `address`.
+	 */
+	const changeParentState = <T>(
+		parentBlockId: string,
+		rex: RexClient,
+		address: RexAddress,
+		change: (state: ParentState, spot: BottomPaneSpot) => Promise<T>,
+	): Promise<T> => withParentLock(parentBlockId, async (statePath) => {
+		const view = await parentPiView(rex, parentBlockId, address);
+		const state = await checkParentState(readParentState(statePath), view, parentBlockId, (binding) => isGone(rex, binding));
+		const value = await change(state, { rex, address, view, parentBlockId });
+		writeParentState(statePath, state);
+		return value;
+	});
 
 	/**
 	 * Deletes the binding of a block Rex says is gone if it still names that block, and drops
@@ -379,8 +396,10 @@ export function createInspector(deps: InspectorDeps): Inspector {
 			checkBinding: (binding) => checkBinding(rexClient(env), binding),
 			hasEntries: () => entriesOf(readParentState(statePath)).length > 0,
 			async liveEntries() {
-				const view = await rexClient(env).view({ session: parentBlockId });
-				return { view, entries: entriesOf(checkParentState(readParentState(statePath), view, parentBlockId)) };
+				const rex = rexClient(env);
+				const view = await rex.view({ session: parentBlockId });
+				const state = await checkParentState(readParentState(statePath), view, parentBlockId, (binding) => isGone(rex, binding));
+				return { view, entries: entriesOf(state) };
 			},
 			closeEntry: (entry, hint, due) => targetQueue.run(targetKey({ asyncDir: hint.asyncDir, index: hint.childIndex }), async () => {
 				const binding = readBindingFile(entry.binding);

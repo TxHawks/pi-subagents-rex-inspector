@@ -3,7 +3,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeJsonAtomic } from "../atomic-json.ts";
 import { locateBlock, type SessionView } from "../rex/view.ts";
-import { readBindingFile } from "./binding.ts";
+import { type InspectorBinding, readBindingFile } from "./binding.ts";
 
 export interface StateEntry {
 	blockId: string;
@@ -69,23 +69,41 @@ export function withoutBlock(state: ParentState, blockId: string): ParentState {
 }
 
 /**
- * The state as Rex shows it now. `bottom` counts only while it's tiled in the Parent Pi's tab,
- * and a `waiting` entry only while it's in a Floating window there; one moved anywhere else
- * goes to `others`. Any entry whose block is gone, or whose binding names another block, is dropped.
+ * The state as Rex shows it now, from `view`, a view of the Parent Pi's session. `bottom`
+ * counts only while it's tiled in the Parent Pi's tab, and a `waiting` entry only while it's
+ * in a Floating window there. One anywhere else goes to `others`, and so does one the view
+ * doesn't show, such as a block moved to another Rex session. An entry is dropped only when
+ * its binding names another block, or `isGone` says its block is gone.
  */
-export function checkParentState(state: ParentState, view: SessionView, parentBlockId: string): ParentState {
+export async function checkParentState(
+	state: ParentState,
+	view: SessionView,
+	parentBlockId: string,
+	isGone: (binding: InspectorBinding) => Promise<boolean>,
+): Promise<ParentState> {
 	const parentWindow = locateBlock(view, parentBlockId)?.window;
-	const spotOf = (entry: StateEntry) =>
-		readBindingFile(entry.binding)?.blockId === entry.blockId ? locateBlock(view, entry.blockId) : undefined;
-	const checked: ParentState = { waiting: [], others: state.others.filter((entry) => spotOf(entry)) };
-	const keepIf = (entry: StateEntry, inPlace: (layerKind: string) => boolean): boolean => {
-		const spot = spotOf(entry);
-		if (!spot) return false;
-		if (spot.window === parentWindow && inPlace(spot.layer.kind)) return true;
-		checked.others.push(entry);
-		return false;
+	/** Where the entry's block is: tiled or floating in the Parent Pi's tab, elsewhere, or undefined once the entry is dropped. */
+	const spotOf = async (entry: StateEntry): Promise<"tiled" | "floating" | "elsewhere" | undefined> => {
+		const binding = readBindingFile(entry.binding);
+		if (binding?.blockId !== entry.blockId) return undefined;
+		const spot = locateBlock(view, entry.blockId);
+		if (!spot) return await isGone(binding) ? undefined : "elsewhere";
+		if (spot.window !== parentWindow) return "elsewhere";
+		return spot.layer.kind === "tiled" ? "tiled" : "floating";
 	};
-	if (state.bottom && keepIf(state.bottom, (kind) => kind === "tiled")) checked.bottom = state.bottom;
-	checked.waiting = state.waiting.filter((entry) => keepIf(entry, (kind) => kind !== "tiled"));
+	const checked: ParentState = { waiting: [], others: [] };
+	for (const entry of state.others) {
+		if (await spotOf(entry)) checked.others.push(entry);
+	}
+	if (state.bottom) {
+		const spot = await spotOf(state.bottom);
+		if (spot === "tiled") checked.bottom = state.bottom;
+		else if (spot) checked.others.push(state.bottom);
+	}
+	for (const entry of state.waiting) {
+		const spot = await spotOf(entry);
+		if (spot === "floating") checked.waiting.push(entry);
+		else if (spot) checked.others.push(entry);
+	}
 	return checked;
 }
