@@ -210,6 +210,7 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 					const where = await describeWhere(rex, existing);
 					return result(`Rex inspector ${existing.blockId} for ${targetName(target)} is already open, ${where}${focused}.`);
 				}
+				// Gone or Stale: forget the binding. An exited inspector closes, or is replaced in place, under the lock below.
 				if (found?.state !== "exited") await forget(existing, path);
 			}
 			const exited = found?.state === "exited" ? existing : undefined;
@@ -217,7 +218,9 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 			const address = { session: parent };
 			const { blockId, nowWaiting } = await changeParentState(parent, rex, address, async (state, spot) => {
 				const opening = { binding: path, layout: inspectorLayout(ctx, launch), focus };
-				const placed: { blockId: string; nowWaiting?: StateEntry } = exited && state.bottom?.blockId === exited.blockId
+				const inPlace = exited !== undefined && state.bottom?.blockId === exited.blockId;
+				if (exited && !inPlace) await closeInspectorBlock(spot, state, exited.blockId);
+				const placed: { blockId: string; nowWaiting?: StateEntry } = inPlace
 					? await replaceInBottomPane(spot, state, exited.blockId, opening)
 					: await openInBottomPane(spot, state, { ...opening, ratio: bottomPaneRatio() });
 				const runnerPid = await rex.blockProcess(address, placed.blockId).then((process) => process.pid, () => undefined);

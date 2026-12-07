@@ -9,6 +9,7 @@ const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const bindingOf = (asyncDir: string) => join(asyncDir, "inspectors", "rex.json");
 
 const RUN = "pi-inspector-run-0001";
+const CHILD_0 = "pi-inspector-run-0001-child-0";
 
 test("an inspector whose runner pid Rex couldn't report opens without one in its binding", async () => {
 	const h = createHarness(tempRoot);
@@ -111,4 +112,28 @@ test("an inspector that exited in the Bottom pane is reported, then replaced in 
 	expect(h.rex.focused()).toBe("pi");
 	expect(readJson(bindingOf(run.target.asyncDir)).blockId).toBe(freshBlock);
 	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+});
+
+test("an inspector that exited while waiting is closed, and a fresh one opens in the Bottom pane", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child, h.launch(child), {});
+	const exitedBlock = h.rex.blockId(RUN);
+	h.rex.exitRunner(exitedBlock, 0);
+
+	const result = await h.plugin().open(run, h.launch(run), {});
+	const freshBlock = h.rex.blockId(RUN);
+	expect(freshBlock).not.toBe(exitedBlock);
+	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
+		+ "Child inspector run-0001 child 0 is now waiting in a minimized Floating window. Replaced an inspector that had exited. ");
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toMatchObject([{ pane: CHILD_0, minimized: true }]);
+	expect(readJson(h.stateFile)).toEqual({
+		bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) },
+		waiting: [{ blockId: h.rex.blockId(CHILD_0), binding: join(child.target.asyncDir, "inspectors", "rex-0.json") }],
+		others: [],
+	});
 });
