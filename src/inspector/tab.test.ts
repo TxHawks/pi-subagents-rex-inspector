@@ -92,3 +92,29 @@ test("asking again for an inspector in its tab focuses it there only if asked, a
 		others: [{ blockId: runBlock, binding: bindingOf(run.target.asyncDir) }],
 	});
 });
+
+test("with Placement tab, a Waiting inspector asked for again still swaps into the Bottom pane, while new ones open in tabs", async () => {
+	const before = createHarness(tempRoot);
+	await before.startSession();
+	const run = before.context();
+	const child0 = before.context({ index: 0 });
+	await before.plugin().open(run, before.launch(run), {});
+	await before.plugin().open(child0, before.launch(child0), {});
+	await before.shutdownSession("reload");
+
+	const h = createHarness(() => before.root, { rex: before.rex, settings: TAB });
+	await h.startSession({ reason: "reload" });
+	const child1 = h.context({ index: 1 });
+	await h.plugin().open(child1, h.launch(child1), {});
+	expect(h.rex.tabs()).toEqual([
+		{ label: "pi", panes: { direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 } },
+		{ label: "child · child 1", panes: CHILD_1 },
+	]);
+
+	const asked = await h.plugin().open(run, h.launch(run), {});
+	expect(text(asked)).toBe(`Rex inspector ${h.rex.blockId("pi-inspector-run-0001")} for async run run-0001 was waiting; `
+		+ "swapped it back into the Bottom pane. Child inspector run-0001 child 0 is now waiting.");
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0001" });
+	expect(h.rex.floatingWindows()).toMatchObject([{ pane: CHILD_0, minimized: true }]);
+	expect(h.rex.tabs()[1]).toEqual({ label: "child · child 1", panes: CHILD_1 });
+});
