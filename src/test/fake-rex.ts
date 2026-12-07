@@ -66,6 +66,8 @@ export function createFakeRex() {
 	const tiledLayer = (layout: LayoutNode): FakeLayer => ({ id: id("layer"), kind: "tiled", bounds: [0, 0, 1, 1], minimized: false, layout });
 	const windows: FakeWindow[] = [{ id: id("window"), label: "pi", layers: [tiledLayer({ block_id: PARENT_BLOCK })], focused: PARENT_BLOCK }];
 	let activeWindow = windows[0]!.id;
+	/** A failure for the next call of one kind (an API method, or `process`), set by `failNext`. */
+	let nextFailure: { call: string; message: string } | undefined;
 
 	const locate = (blockId: string) => {
 		for (const window of windows) {
@@ -234,6 +236,12 @@ export function createFakeRex() {
 		if (verb === "whoami" && more.join(" ") === "--json") {
 			return ok({ endpoint: FAKE_REX_SERVER, rex_version: "1.0.2-preview.1", api_revision: 37 });
 		}
+		const call = verb === "api" ? more[3] : verb === "block" && more[0] === "call" ? more.at(-1) : undefined;
+		if (nextFailure && call === nextFailure.call) {
+			const { message } = nextFailure;
+			nextFailure = undefined;
+			return fail(1, message);
+		}
 		const session = more[more.indexOf("-s") + 1];
 		if (!more.includes("-s") || !session || !blocks.has(session)) return fail(3, `block target "${session}" not found`);
 		if (verb === "api" && more[0] === "call") {
@@ -287,6 +295,8 @@ export function createFakeRex() {
 			const { command, cwd, keepOpen } = labelled(label);
 			return { command, cwd, keepOpen };
 		},
+		/** The pid of the program a labelled block runs. */
+		runnerPid: (label: string) => labelled(label).pid,
 		/** The user closes a block. */
 		closeBlock(blockId: string) {
 			if (!closeBlock(blockId)) throw new Error(`The fake Rex has no block ${blockId}`);
@@ -295,6 +305,10 @@ export function createFakeRex() {
 		focusBlock(blockId: string) {
 			focusBlock(existing(blockId));
 			revision++;
+		},
+		/** The next call of one kind (an API method such as `session.view`, or `process`) fails with `message`. */
+		failNext(call: string, message: string) {
+			nextFailure = { call, message };
 		},
 		/** The user moves a block with Rex's Move Pane to New Tab. */
 		moveToNewTab(blockId: string) {

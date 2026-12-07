@@ -206,6 +206,7 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 			const address = { session: parent };
 			const { blockId, nowWaiting } = await changeParentState(parent, rex, address, async (state, spot) => {
 				const placed = await openInBottomPane(spot, state, { binding: path, layout: inspectorLayout(ctx, launch), ratio: bottomPaneRatio(), focus });
+				const runnerPid = await rex.blockProcess(address, placed.blockId).then((process) => process.pid, () => undefined);
 				writeBinding(path, {
 					schemaVersion: 1,
 					kind: "rex-inspector",
@@ -218,6 +219,7 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 					parentBlockId: parent,
 					server: probe.server,
 					rexVersion: probe.rexVersion,
+					...(runnerPid === undefined ? {} : { runnerPid }),
 					openedAt: requestedAt,
 					...(focus ? { lastFocusedAt: requestedAt } : {}),
 					lastRequestedAt: requestedAt,
