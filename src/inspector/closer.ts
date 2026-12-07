@@ -3,7 +3,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Clock } from "../clock.ts";
+import type { SessionView } from "../rex/view.ts";
 import { type InspectorBinding, readBindingFile } from "./binding.ts";
+import { applyFocusRule, isFocused, type Postponement } from "./focus-rule.ts";
 import type { StateEntry } from "./parent-state.ts";
 
 /** How often the closer checks its Parent Pi's inspectors. */
@@ -52,8 +54,8 @@ export interface CloserDeps {
 	lingerSeconds(): number | "never";
 	/** Whether the Parent Pi's state file has entries (an unlocked read). */
 	hasEntries(): boolean;
-	/** The Parent Pi's entries that count now, from one `session.view`. Throws when Rex can't answer. */
-	liveEntries(): Promise<StateEntry[]>;
+	/** The Parent Pi's entries that count now, and the `session.view` they were checked against. Throws when Rex can't answer. */
+	liveEntries(): Promise<{ view: SessionView; entries: StateEntry[] }>;
 	/**
 	 * Closes an entry's inspector, holding its target's queue and the Parent Pi's lock, if
 	 * `due` still holds for its binding as re-read there.
@@ -76,12 +78,16 @@ export function startCloser(deps: CloserDeps): Closer {
 	let stopped = false;
 	/** When the closer first saw each entry's target Finished, by entry. Kept in memory only, so a reload restarts them. */
 	let firstSeenFinished = new Map<string, number>();
+	/** Due inspectors the focus rule kept open, by entry. Kept in memory only, so a reload restarts them. */
+	let postponements = new Map<string, Postponement>();
 
 	const poll = async () => {
-		const entries = await deps.liveEntries().catch(() => undefined);
-		if (!entries) return;
+		const live = await deps.liveEntries().catch(() => undefined);
+		if (!live) return;
+		const { view, entries } = live;
 		const lingerSeconds = deps.lingerSeconds();
 		const seen = new Map<string, number>();
+		const postponed = new Map<string, Postponement>();
 		const closes: { entry: StateEntry; hint: InspectorBinding; due(binding: InspectorBinding): boolean }[] = [];
 		for (const entry of entries) {
 			const hint = readBindingFile(entry.binding);
@@ -103,9 +109,13 @@ export function startCloser(deps: CloserDeps): Closer {
 			// Counted from whichever is later: the finish or the last request for the inspector.
 			const due = (binding: InspectorBinding) =>
 				clock.now() >= Math.max(finishedAt, Date.parse(binding.lastRequestedAt)) + lingerSeconds * 1000;
-			if (due(hint)) closes.push({ entry, hint, due });
+			if (!due(hint)) continue;
+			const focusRule = applyFocusRule(postponements.get(key), isFocused(view, entry.blockId), clock.now());
+			if (focusRule.close) closes.push({ entry, hint, due });
+			else postponed.set(key, focusRule.postponement);
 		}
 		firstSeenFinished = seen;
+		postponements = postponed;
 		for (const { entry, hint, due } of closes) {
 			if (stopped) return;
 			await deps.closeEntry(entry, hint, due).catch(() => {});

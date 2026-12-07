@@ -163,3 +163,21 @@ test("asking for an inspector after its run is Finished moves its deadline to 60
 	await h.advance(2_000);
 	expect(h.rex.parentTab()).toBe("pi");
 });
+
+test("an inspector focused at its deadline stays, and closes once it has been unfocused for 30 s", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), { focus: true });
+	writeStatus(run, { state: "complete", endedAt: h.now() });
+
+	await h.advance(120_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	// The user goes back to Pi; the inspector is still visible in the Bottom pane, but unfocused.
+	h.rex.focusBlock(PARENT_BLOCK);
+	await h.advance(29_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	await h.advance(8_000);
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
+});

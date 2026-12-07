@@ -385,7 +385,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
 			async liveEntries() {
 				const view = await rexOf().view({ session: parentBlockId });
 				const { bottom, waiting, others } = checkParentState(readParentState(statePath), view, parentBlockId);
-				return [...(bottom ? [bottom] : []), ...waiting, ...others];
+				return { view, entries: [...(bottom ? [bottom] : []), ...waiting, ...others] };
 			},
 			closeEntry: (entry, hint, due) => targetQueue.run(targetKey({ asyncDir: hint.asyncDir, index: hint.childIndex }), async () => {
 				const binding = readBindingFile(entry.binding);
