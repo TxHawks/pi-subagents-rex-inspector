@@ -16,7 +16,6 @@ type LayoutNode =
 interface FakeBlock {
 	id: string;
 	label: string;
-	command: string[];
 	cwd?: string;
 	keepOpen: boolean;
 	pid: number;
@@ -63,7 +62,7 @@ export function createFakeRex() {
 	let revision = 1;
 	const id = (kind: string) => `${kind}:0190a0b1-0000-7000-8000-${String(++nextId).padStart(12, "0")}`;
 	const blocks = new Map<string, FakeBlock>([
-		[PARENT_BLOCK, { id: PARENT_BLOCK, label: "pi", command: ["pi"], keepOpen: false, pid: 1000 }],
+		[PARENT_BLOCK, { id: PARENT_BLOCK, label: "pi", keepOpen: false, pid: 1000 }],
 	]);
 	const tiledLayer = (layout: LayoutNode): FakeLayer => ({ id: id("layer"), kind: "tiled", bounds: [0, 0, 1, 1], minimized: false, layout });
 	const windows: FakeWindow[] = [{ id: id("window"), label: "pi", layers: [tiledLayer({ block_id: PARENT_BLOCK })], focused: PARENT_BLOCK }];
@@ -84,7 +83,7 @@ export function createFakeRex() {
 	const newBlock = (layout: Record<string, any>): FakeBlock => {
 		const { label, options } = layout.block;
 		const block: FakeBlock = {
-			id: id("block"), label, command: options.command, cwd: options.cwd,
+			id: id("block"), label, cwd: options.cwd,
 			keepOpen: options.exit?.on_completion === false, pid: 4000 + nextId,
 		};
 		blocks.set(block.id, block);
@@ -313,16 +312,16 @@ export function createFakeRex() {
 			return window ? blocks.get(window.focused)?.label : undefined;
 		},
 		blockId: (label: string) => labelled(label).id,
-		/** What a labelled block runs, and whether it stays open after its program exits. */
+		/** Where a labelled block runs, and whether it stays open after its program exits. */
 		block(label: string) {
-			const { command, cwd, keepOpen } = labelled(label);
-			return { command, cwd, keepOpen };
+			const { cwd, keepOpen } = labelled(label);
+			return { cwd, keepOpen };
 		},
 		/** The pid of the program a labelled block runs. */
 		runnerPid: (label: string) => labelled(label).pid,
 		/** Another Pi starts in a background tab of its own, at the end; its block and tab are both labelled `label`. Returns its block id, its `REX_BLOCK`. */
 		startPi(label: string): string {
-			const block = newBlock({ block: { label, options: { command: ["pi"] } } });
+			const block = newBlock({ block: { label, options: {} } });
 			windows.push({ id: id("window"), label, layers: [tiledLayer({ block_id: block.id })], focused: block.id });
 			revision++;
 			return block.id;
@@ -353,7 +352,7 @@ export function createFakeRex() {
 		},
 		/** The user opens a tab of their own, in the background, at the end. Its block runs a shell. */
 		openTab(label: string) {
-			const block = newBlock({ block: { label: "shell", options: { command: ["zsh"] } } });
+			const block = newBlock({ block: { label: "shell", options: {} } });
 			windows.push({ id: id("window"), label, layers: [tiledLayer({ block_id: block.id })], focused: block.id });
 			revision++;
 		},

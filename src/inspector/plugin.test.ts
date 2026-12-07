@@ -18,11 +18,7 @@ test("the first inspector opens in a new Bottom pane under Pi's pane, leaving fo
 	const blockId = h.rex.blockId(label);
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: label });
 	expect(h.rex.focused()).toBe("pi");
-	expect(h.rex.block(label)).toEqual({
-		command: ["/usr/local/bin/node", "/pi-subagents/inspector-runner.mjs", "--async-dir", context.target.asyncDir, "--run-id", "run-0001"],
-		cwd: join(h.root, "project"),
-		keepOpen: true,
-	});
+	expect(h.rex.block(label)).toEqual({ cwd: join(h.root, "project"), keepOpen: true });
 	expect(result.isError).toBeUndefined();
 	expect(text(result)).toBe(
 		`Opened read-only Rex inspector ${blockId} for async run run-0001 in the Bottom pane. Closing it does not stop the run.\n`

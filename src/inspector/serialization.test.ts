@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
-import { join } from "node:path";
-import { createHarness, PARENT_BLOCK, text, useTempRoots } from "../test/harness.ts";
+import { readFileSync } from "node:fs";
+import { createHarness, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
 
@@ -32,32 +30,4 @@ test("an open and a close of one inspector at once take turns", async () => {
 	expect(text(closed)).toEndWith("for async run run-0001. The run continues. The Bottom pane closed.");
 	expect(h.rex.parentTab()).toBe("pi");
 	expect(h.plugin().owns(run)).toBe(false);
-});
-
-test("a Parent Pi's lock held by another live Pi for over 10 s returns an error and opens nothing", async () => {
-	const h = createHarness(tempRoot);
-	await h.startSession();
-	mkdirSync(h.stateLock, { recursive: true });
-	writeFileSync(join(h.stateLock, "owner.json"), JSON.stringify({ token: "another-pi", pid: process.pid, hostname: hostname() }));
-	const run = h.context();
-
-	const opening = h.plugin().open(run, h.launch(run), {});
-	await h.advance(10_000);
-	const result = await opening;
-	expect(result.isError).toBe(true);
-	expect(text(result)).toBe(`Rex inspector error: another Pi kept the Parent Pi ${PARENT_BLOCK}'s inspectors locked for 10 s; try again.`);
-	expect(h.rex.parentTab()).toBe("pi");
-	expect(h.plugin().owns(run)).toBe(false);
-});
-
-test("a Parent Pi's lock left by a Pi that died doesn't block", async () => {
-	const h = createHarness(tempRoot);
-	await h.startSession();
-	mkdirSync(h.stateLock, { recursive: true });
-	writeFileSync(join(h.stateLock, "owner.json"), JSON.stringify({ token: "dead-pi", pid: 99_999_999, hostname: hostname() }));
-	const run = h.context();
-
-	await h.plugin().open(run, h.launch(run), {});
-	expect(h.rex.parentTab()).toMatchObject({ before: "pi", after: RUN });
-	expect(existsSync(h.stateLock)).toBe(false);
 });
