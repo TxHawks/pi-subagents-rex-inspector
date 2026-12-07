@@ -1,7 +1,7 @@
 // Test doubles for the extension entry, the package's one test seam.
 // Each test builds its own harness, so tests share nothing and run concurrently.
 import { afterAll, beforeAll } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -131,7 +131,8 @@ export const text = (result: InspectorResult) => result.content.map((part) => pa
  * a state root in a fresh temp directory. The env's `REX_BIN_DIR` holds a placeholder `rex`
  * so the plugin finds it; the fake Rex answers in its place. Several harnesses sharing one
  * fake Rex act as several Pis. A `runner` replaces the fake Rex, e.g. with a broken Rex.
- * A reload is `shutdownSession("reload")`, then a new harness with `() => old.root` and `old.rex`.
+ * A reload is `shutdownSession("reload")`, then a new harness with `() => old.root` and `old.rex`
+ * (and `startAt: old.now()` to carry on in time).
  */
 export function createHarness(makeRoot: () => string, options: {
 	env?: NodeJS.ProcessEnv;
@@ -139,6 +140,8 @@ export function createHarness(makeRoot: () => string, options: {
 	answer?: RegistrationAnswer;
 	rex?: FakeRex;
 	runner?: Runner;
+	/** Where this Pi's fake clock starts, in ms since the epoch. */
+	startAt?: number;
 } = {}) {
 	const root = makeRoot();
 	const bin = join(root, "bin");
@@ -146,7 +149,7 @@ export function createHarness(makeRoot: () => string, options: {
 	writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 99\n", { mode: 0o700 });
 	const env: NodeJS.ProcessEnv = { REX_BIN_DIR: bin, ...options.env ?? { REX_BLOCK: PARENT_BLOCK } };
 	const rex = options.rex ?? createFakeRex();
-	const time = createFakeClock();
+	const time = createFakeClock(options.startAt);
 	const fake = createFakePi({ answer: options.answer, settings: options.settings });
 	const parentUuid = (env.REX_BLOCK ?? PARENT_BLOCK).replace(/^block:/, "");
 	createExtension({ runner: options.runner ?? rex.runner, env, clock: time.clock, stateRoot: join(root, "state") })(fake.pi);
@@ -157,6 +160,8 @@ export function createHarness(makeRoot: () => string, options: {
 		rex,
 		/** Moves this Pi's fake clock forward. */
 		advance: time.advance,
+		/** This Pi's fake time, in ms since the epoch. */
+		now: () => time.clock.now(),
 		/** The Parent Pi's state file for `REX_BLOCK`. */
 		stateFile: join(root, "state", `${parentUuid}.json`),
 		/** The lock directory serializing changes to that state file across processes. */
@@ -167,11 +172,16 @@ export function createHarness(makeRoot: () => string, options: {
 			if (!plugin) throw new Error("The rex plugin is not registered");
 			return plugin;
 		},
-		/** An inspector context for a run under this test's root, as pi-subagents builds it. */
+		/**
+		 * An inspector context for a run under this test's root, as pi-subagents builds it. The run
+		 * gets a `status.json` saying it's running, unless it already has one.
+		 */
 		context(target: { runId?: string; index?: number; steps?: unknown[]; env?: NodeJS.ProcessEnv } = {}): InspectorContext {
 			const runId = target.runId ?? "run-0001";
 			const asyncDir = join(root, "runs", runId);
 			mkdirSync(asyncDir, { recursive: true });
+			const statusPath = join(asyncDir, "status.json");
+			if (!existsSync(statusPath)) writeFileSync(statusPath, JSON.stringify({ runId, state: "running" }));
 			return {
 				cwd: root,
 				env: target.env ?? env,

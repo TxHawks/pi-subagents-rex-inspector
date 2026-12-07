@@ -7,6 +7,7 @@ import { findRex } from "../rex/lookup.ts";
 import { locateBlock, type SessionView, type ViewLayer, type ViewWindow } from "../rex/view.ts";
 import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, readBindingFile, writeBinding } from "./binding.ts";
 import { type BottomPaneSpot, closeInspectorBlock, openInBottomPane, replaceInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
+import { type Closer, startCloser } from "./closer.ts";
 import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
 import type { InspectorSettings } from "./settings.ts";
 import { INSPECTOR_BLOCK_LABEL_PREFIX, openInTab, tabLabel } from "./tab.ts";
@@ -100,6 +101,13 @@ export interface Inspector {
 	 * block, so this works after the Parent Pi's pane is gone.
 	 */
 	closeParentPiInspectors(env: NodeJS.ProcessEnv, parentBlockId: string): Promise<void>;
+	/**
+	 * Starts this Parent Pi's closer, replacing any earlier one. It polls while the Parent Pi's
+	 * state file has entries, and wakes again after each open.
+	 */
+	startCloser(env: NodeJS.ProcessEnv, parentBlockId: string): void;
+	/** Stops the closer and its timer. */
+	stopCloser(): void;
 }
 
 export function createInspector(deps: InspectorDeps): Inspector {
@@ -354,12 +362,57 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		await withParentLock(parentBlockId, async (statePath) => rmSync(statePath, { force: true }));
 	};
 
+	let closer: Closer | undefined;
+	const stopCloser = () => {
+		closer?.stop();
+		closer = undefined;
+	};
+	const startParentPiCloser = (env: NodeJS.ProcessEnv, parentBlockId: string) => {
+		stopCloser();
+		const statePath = parentStatePath(parentBlockId);
+		const rexOf = () => {
+			const binary = findRex(env);
+			if (!binary) throw new RexError("REX_UNAVAILABLE", "rex was not found in $REX_BIN_DIR or on PATH");
+			return createRexClient(binary, deps.runner);
+		};
+		closer = startCloser({
+			clock: deps.clock,
+			lingerSeconds: () => deps.settings().lingerSeconds,
+			hasEntries() {
+				const { bottom, waiting, others } = readParentState(statePath);
+				return Boolean(bottom) || waiting.length > 0 || others.length > 0;
+			},
+			async liveEntries() {
+				const view = await rexOf().view({ session: parentBlockId });
+				const { bottom, waiting, others } = checkParentState(readParentState(statePath), view, parentBlockId);
+				return [...(bottom ? [bottom] : []), ...waiting, ...others];
+			},
+			closeEntry: (entry, hint, due) => targetQueue.run(targetKey({ asyncDir: hint.asyncDir, index: hint.childIndex }), async () => {
+				const binding = readBindingFile(entry.binding);
+				if (binding?.blockId !== entry.blockId || !due(binding)) return;
+				const rex = rexOf();
+				const found = await checkBinding(rex, binding);
+				if (found.state === "gone" || found.state === "stale") {
+					await forget(binding, entry.binding);
+					return;
+				}
+				await changeParentState(parentBlockId, rex, { server: binding.server, session: binding.blockId },
+					(state, spot) => closeInspectorBlock(spot, state, binding.blockId));
+				deleteBindingFor(entry.binding, binding.blockId);
+			}),
+		});
+	};
+
 	const plugin: InspectorPlugin = {
 		name: "rex",
 		available: (ctx) => Boolean(ctx.env.REX_BLOCK),
 		owns: (ctx) => readBinding(ctx.target) !== undefined,
 
-		open: (ctx, launch, params) => targetQueue.run(targetKey(ctx.target), () => openInspector(ctx, launch, params)),
+		open: async (ctx, launch, params) => {
+			const opened = await targetQueue.run(targetKey(ctx.target), () => openInspector(ctx, launch, params));
+			closer?.wake();
+			return opened;
+		},
 
 		async status(ctx) {
 			const { target } = ctx;
@@ -393,5 +446,5 @@ export function createInspector(deps: InspectorDeps): Inspector {
 
 		close: (ctx) => targetQueue.run(targetKey(ctx.target), () => closeInspector(ctx)),
 	};
-	return { plugin, closeParentPiInspectors };
+	return { plugin, closeParentPiInspectors, startCloser: startParentPiCloser, stopCloser };
 }
