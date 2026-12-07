@@ -62,3 +62,33 @@ test.each([
 	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${h.rex.blockId(blockLabel)} for async run `);
 	expect(text(result).split("\n")[0]).toContain(` ${where}. Closing it does not stop the run.`);
 });
+
+test("asking again for an inspector in its tab focuses it there only if asked, and never pulls it into the Bottom pane", async () => {
+	const before = createHarness(tempRoot, { settings: TAB });
+	await before.startSession();
+	const run = before.context();
+	await before.plugin().open(run, before.launch(run), {});
+	await before.shutdownSession("reload");
+
+	const h = createHarness(() => before.root, { rex: before.rex });
+	await h.startSession({ reason: "reload" });
+	const child = h.context({ index: 0 });
+	await h.plugin().open(child, h.launch(child), {});
+	const runBlock = h.rex.blockId("pi-inspector-run-0001");
+
+	const asked = await h.plugin().open(run, h.launch(run), {});
+	expect(text(asked)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in tab "run run-0001".`);
+	expect(h.rex.focused()).toBe("pi");
+	const focused = await h.plugin().open(run, h.launch(run), { focus: true });
+	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in tab "run run-0001"; focused it.`);
+	expect(h.rex.focused()).toBe("pi-inspector-run-0001");
+	expect(h.rex.tabs()).toEqual([
+		{ label: "pi", panes: { direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 } },
+		{ label: "run run-0001", panes: "pi-inspector-run-0001" },
+	]);
+	expect(readJson(h.stateFile)).toEqual({
+		bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) },
+		waiting: [],
+		others: [{ blockId: runBlock, binding: bindingOf(run.target.asyncDir) }],
+	});
+});
