@@ -85,3 +85,31 @@ test("quitting Pi gives up on its inspectors after 5 s when Rex doesn't answer",
 	await quitting;
 	expect(finished).toBe(true);
 });
+
+test.each(["reload", "new", "resume", "fork"] as const)("/%s closes no inspector", async (reason) => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const [run, child0] = [h.context(), h.context({ index: 0 })];
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child0, h.launch(child0), {});
+
+	await h.shutdownSession(reason);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
+	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: true }]);
+	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(true);
+	expect(existsSync(h.stateFile)).toBe(true);
+});
+
+test.each(["rejected", "unanswered"] as const)("a Pi in the same pane whose registration was %s, such as a runner child, closes nothing on quit", async (answer) => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const child = createHarness(() => h.root, { rex: h.rex, env: h.env, answer });
+	await child.startSession();
+
+	await child.shutdownSession("quit");
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(true);
+	expect(existsSync(h.stateFile)).toBe(true);
+});
