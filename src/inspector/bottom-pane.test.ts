@@ -84,3 +84,20 @@ test("status says a Waiting inspector is in a minimized Floating window, or in a
 		`Rex inspector ${runBlock} is open for async run run-0001, in a Floating window.\n`,
 	);
 });
+
+test("asking for a Waiting inspector after the user closed the Bottom pane moves it into a new Bottom pane", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child, h.launch(child), {});
+	const runBlock = h.rex.blockId(RUN);
+	h.rex.closeBlock(h.rex.blockId(CHILD_0));
+
+	const result = await h.plugin().open(run, h.launch(run), {});
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toEqual([]);
+	expect(text(result)).toBe(`Rex inspector ${runBlock} for async run run-0001 was waiting; swapped it back into the Bottom pane.`);
+	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: runBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+});

@@ -1,10 +1,10 @@
 import type { Clock } from "../clock.ts";
-import { createRexClient, type RexClient, RexError, type Runner } from "../rex/client.ts";
+import { createRexClient, type RexAddress, type RexClient, RexError, type Runner } from "../rex/client.ts";
 import { findRex } from "../rex/lookup.ts";
 import { locateBlock } from "../rex/view.ts";
 import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, readBindingFile, writeBinding } from "./binding.ts";
-import { openInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
-import { type ParentState, readParentState, type StateEntry, stateFilePath, withoutBlock, writeParentState } from "./parent-state.ts";
+import { type BottomPaneSpot, openInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
+import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, withoutBlock, writeParentState } from "./parent-state.ts";
 import type { InspectorSettings } from "./settings.ts";
 import type { InspectorContext, InspectorLaunch, InspectorPlugin, InspectorResult } from "./types.ts";
 
@@ -70,13 +70,24 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		if (!binary) throw new RexError("REX_UNAVAILABLE", "rex was not found in $REX_BIN_DIR or on PATH");
 		return createRexClient(binary, deps.runner);
 	};
+	/** A new Bottom pane's split ratio, from the current settings: the Parent Pi's share. */
+	const bottomPaneRatio = () => (100 - deps.settings().bottomPanePercent) / 100;
 	const parentStatePath = (parentBlockId: string) => stateFilePath(deps.stateRoot, parentBlockId);
 
-	/** Runs `change` on a Parent Pi's state, then saves what `change` left in it. */
-	const changeParentState = async <T>(parentBlockId: string, change: (state: ParentState) => Promise<T>): Promise<T> => {
+	/**
+	 * Runs `change` on a Parent Pi's state, checked live against Rex through `address` (any
+	 * block in the Parent Pi's session), then saves what `change` left in it.
+	 */
+	const changeParentState = async <T>(
+		parentBlockId: string,
+		rex: RexClient,
+		address: RexAddress,
+		change: (state: ParentState, spot: BottomPaneSpot) => Promise<T>,
+	): Promise<T> => {
 		const path = parentStatePath(parentBlockId);
-		const state = readParentState(path);
-		const value = await change(state);
+		const view = await rex.view(address);
+		const state = checkParentState(readParentState(path), view, parentBlockId);
+		const value = await change(state, { rex, address, view, parentBlockId });
 		writeParentState(path, state);
 		return value;
 	};
@@ -139,10 +150,9 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 				if (existing) {
 					if (await isAlive(rex, existing)) {
 						const address = { server: existing.server, session: existing.blockId };
-						const swapped = existing.parentBlockId !== parent ? undefined : await changeParentState(parent, async (state) => {
+						const swapped = existing.parentBlockId !== parent ? undefined : await changeParentState(parent, rex, address, async (state, spot) => {
 							const waiting = state.waiting.find((entry) => entry.blockId === existing.blockId);
-							if (!waiting) return undefined;
-							return swapBackIntoBottomPane({ rex, address, view: await rex.view(address), parentBlockId: parent }, state, waiting);
+							return waiting && swapBackIntoBottomPane(spot, state, waiting, bottomPaneRatio());
 						});
 						if (focus) await rex.focusBlock(address, existing.blockId);
 						writeBinding(path, { ...existing, lastRequestedAt: requestedAt, ...(focus ? { lastFocusedAt: requestedAt } : {}) });
@@ -158,12 +168,8 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 				}
 
 				const address = { session: parent };
-				const { blockId, nowWaiting } = await changeParentState(parent, async (state) => {
-					const placed = await openInBottomPane(
-						{ rex, address, view: await rex.view(address), parentBlockId: parent },
-						state,
-						{ binding: path, layout: inspectorLayout(ctx, launch), ratio: (100 - deps.settings().bottomPanePercent) / 100, focus },
-					);
+				const { blockId, nowWaiting } = await changeParentState(parent, rex, address, async (state, spot) => {
+					const placed = await openInBottomPane(spot, state, { binding: path, layout: inspectorLayout(ctx, launch), ratio: bottomPaneRatio(), focus });
 					writeBinding(path, {
 						schemaVersion: 1,
 						kind: "rex-inspector",

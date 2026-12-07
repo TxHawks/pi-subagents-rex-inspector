@@ -97,6 +97,16 @@ export function createRexClient(binary: string, runner: Runner) {
 		async swapBlocks(address: RexAddress, blockId: string, otherBlockId: string): Promise<void> {
 			await api(address, "session.swap_blocks", { block_id: blockId, other_block_id: otherBlockId });
 		},
+		/** Moves a block beside `anchor_block_id`, splitting the anchor's pane. A Floating window it empties goes away. */
+		async moveBlock(address: RexAddress, params: {
+			block_id: string;
+			anchor_block_id: string;
+			direction: "vertical";
+			side: "after";
+			ratio: number;
+		}): Promise<void> {
+			await api(address, "session.move_block", params);
+		},
 		async minimizeLayer(address: RexAddress, layerId: string): Promise<void> {
 			await api(address, "session.set_layer_state", { layer_id: layerId, state: "minimized" });
 		},

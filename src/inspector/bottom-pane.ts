@@ -53,17 +53,23 @@ export async function openInBottomPane(spot: BottomPaneSpot, state: ParentState,
 }
 
 /**
- * Brings a Waiting inspector, minimized or restored, back into the Bottom pane: it swaps
+ * Brings a Waiting inspector, minimized or restored, back into the Bottom pane. It swaps
  * places with the Bottom pane's inspector, which then waits in its Floating window, minimized.
+ * Without a Bottom pane, it moves into a new one, split with `ratio`.
  */
-export async function swapBackIntoBottomPane(spot: BottomPaneSpot, state: ParentState, entry: StateEntry): Promise<{ nowWaiting?: StateEntry }> {
-	const { rex, address, view } = spot;
-	const displaced = state.bottom!;
+export async function swapBackIntoBottomPane(spot: BottomPaneSpot, state: ParentState, entry: StateEntry, ratio: number): Promise<{ nowWaiting?: StateEntry }> {
+	const { rex, address, view, parentBlockId } = spot;
+	const displaced = state.bottom;
+	state.waiting = state.waiting.filter((waiting) => waiting.blockId !== entry.blockId);
+	state.bottom = entry;
+	if (!displaced) {
+		await rex.moveBlock(address, { block_id: entry.blockId, anchor_block_id: parentBlockId, direction: "vertical", side: "after", ratio });
+		return {};
+	}
 	const layer = locateBlock(view, entry.blockId)?.layer;
 	if (!layer) throw new RexError("NOT_FOUND", `block ${entry.blockId} is not in any window`);
 	await rex.swapBlocks(address, entry.blockId, displaced.blockId);
 	await rex.minimizeLayer(address, layer.layer_id);
-	state.waiting = [...state.waiting.filter((waiting) => waiting.blockId !== entry.blockId), displaced];
-	state.bottom = entry;
+	state.waiting.push(displaced);
 	return { nowWaiting: displaced };
 }

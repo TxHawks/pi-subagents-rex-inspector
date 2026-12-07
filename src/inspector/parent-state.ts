@@ -2,6 +2,8 @@
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeJsonAtomic } from "../atomic-json.ts";
+import { locateBlock, type SessionView } from "../rex/view.ts";
+import { readBindingFile } from "./binding.ts";
 
 export interface StateEntry {
 	blockId: string;
@@ -54,4 +56,26 @@ export function withoutBlock(state: ParentState, blockId: string): ParentState {
 		waiting: state.waiting.filter(keep),
 		others: state.others.filter(keep),
 	};
+}
+
+/**
+ * The state as Rex shows it now. `bottom` counts only while it's tiled in the Parent Pi's tab,
+ * and a `waiting` entry only while it's in a Floating window there; one moved anywhere else
+ * goes to `others`. Any entry whose block is gone, or whose binding names another block, is dropped.
+ */
+export function checkParentState(state: ParentState, view: SessionView, parentBlockId: string): ParentState {
+	const parentWindow = locateBlock(view, parentBlockId)?.window;
+	const spotOf = (entry: StateEntry) =>
+		readBindingFile(entry.binding)?.blockId === entry.blockId ? locateBlock(view, entry.blockId) : undefined;
+	const checked: ParentState = { waiting: [], others: state.others.filter((entry) => spotOf(entry)) };
+	const keepIf = (entry: StateEntry, inPlace: (layerKind: string) => boolean): boolean => {
+		const spot = spotOf(entry);
+		if (!spot) return false;
+		if (spot.window === parentWindow && inPlace(spot.layer.kind)) return true;
+		checked.others.push(entry);
+		return false;
+	};
+	if (state.bottom && keepIf(state.bottom, (kind) => kind === "tiled")) checked.bottom = state.bottom;
+	checked.waiting = state.waiting.filter((entry) => keepIf(entry, (kind) => kind !== "tiled"));
+	return checked;
 }
