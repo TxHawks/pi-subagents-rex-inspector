@@ -131,6 +131,7 @@ export const text = (result: InspectorResult) => result.content.map((part) => pa
  * a state root in a fresh temp directory. The env's `REX_BIN_DIR` holds a placeholder `rex`
  * so the plugin finds it; the fake Rex answers in its place. Several harnesses sharing one
  * fake Rex act as several Pis. A `runner` replaces the fake Rex, e.g. with a broken Rex.
+ * A reload is `shutdownSession("reload")`, then a new harness with `() => old.root` and `old.rex`.
  */
 export function createHarness(makeRoot: () => string, options: {
 	env?: NodeJS.ProcessEnv;
@@ -141,7 +142,7 @@ export function createHarness(makeRoot: () => string, options: {
 } = {}) {
 	const root = makeRoot();
 	const bin = join(root, "bin");
-	mkdirSync(bin);
+	mkdirSync(bin, { recursive: true });
 	writeFileSync(join(bin, "rex"), "#!/bin/sh\nexit 99\n", { mode: 0o700 });
 	const env = { REX_BIN_DIR: bin, ...options.env ?? { REX_BLOCK: PARENT_BLOCK } };
 	const rex = options.rex ?? createFakeRex();

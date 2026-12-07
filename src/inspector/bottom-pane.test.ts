@@ -210,3 +210,28 @@ test("another inspector is forgotten once its block is gone or its binding names
 	});
 	expect(h.rex.blockId(CHILD_0)).toBeString();
 });
+
+test("after /reload, the next Pi in the same pane carries on with the saved Bottom pane and Waiting inspectors", async () => {
+	const before = createHarness(tempRoot);
+	await before.startSession();
+	const run = before.context();
+	const child0 = before.context({ index: 0 });
+	await before.plugin().open(run, before.launch(run), {});
+	await before.plugin().open(child0, before.launch(child0), {});
+	await before.shutdownSession("reload");
+
+	const h = createHarness(() => before.root, { rex: before.rex });
+	await h.startSession({ reason: "reload" });
+	const child1 = h.context({ index: 1 });
+	await h.plugin().open(child1, h.launch(child1), {});
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_1 });
+	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: true }, { pane: CHILD_0, minimized: true }]);
+
+	const asked = await h.plugin().open(run, h.launch(run), {});
+	expect(text(asked)).toBe(`Rex inspector ${h.rex.blockId(RUN)} for async run run-0001 was waiting; swapped it back into the Bottom pane. `
+		+ "Child inspector run-0001 child 1 is now waiting.");
+	expect(readJson(h.stateFile)).toMatchObject({
+		bottom: { blockId: h.rex.blockId(RUN) },
+		waiting: [{ blockId: h.rex.blockId(CHILD_0) }, { blockId: h.rex.blockId(CHILD_1) }],
+	});
+});
