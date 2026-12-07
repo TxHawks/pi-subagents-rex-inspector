@@ -1,15 +1,8 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { createHarness, text, useTempRoots } from "../test/harness.ts";
+import { existsSync } from "node:fs";
+import { bindingOf, CHILD_0, createHarness, readJson, RUN, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
-
-const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
-const bindingOf = (asyncDir: string) => join(asyncDir, "inspectors", "rex.json");
-
-const RUN = "pi-inspector-run-0001";
-const CHILD_0 = "pi-inspector-run-0001-child-0";
 
 test("a pane Rex restarted with a shell is reported stale, left open, and a fresh inspector opens", async () => {
 	const h = createHarness(tempRoot);
@@ -118,7 +111,7 @@ test("an inspector that exited while waiting is closed, and a fresh one opens in
 	expect(h.rex.floatingWindows()).toMatchObject([{ pane: CHILD_0, minimized: true }]);
 	expect(readJson(h.stateFile)).toEqual({
 		bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) },
-		waiting: [{ blockId: h.rex.blockId(CHILD_0), binding: join(child.target.asyncDir, "inspectors", "rex-0.json") }],
+		waiting: [{ blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) }],
 		others: [],
 	});
 });

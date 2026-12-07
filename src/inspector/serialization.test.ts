@@ -1,13 +1,7 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { createHarness, text, useTempRoots } from "../test/harness.ts";
+import { CHILD_0, createHarness, readJson, RUN, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
-
-const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
-
-const RUN = "pi-inspector-run-0001";
-const CHILD_0 = "pi-inspector-run-0001-child-0";
 
 test("two inspectors opened at once take turns: the second swaps in and the first waits", async () => {
 	const h = createHarness(tempRoot);

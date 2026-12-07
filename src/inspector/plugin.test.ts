@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, statSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FAKE_REX_SERVER } from "../test/fake-rex.ts";
-import { createHarness, PARENT_BLOCK, text, useTempRoots } from "../test/harness.ts";
+import { bindingOf, createHarness, PARENT_BLOCK, readJson, RUN, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
-
-const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
 test("the first inspector opens in a new Bottom pane under Pi's pane, leaving focus alone", async () => {
 	const h = createHarness(tempRoot);
@@ -14,7 +12,7 @@ test("the first inspector opens in a new Bottom pane under Pi's pane, leaving fo
 	const context = h.context();
 	const result = await h.plugin().open(context, h.launch(context, { steer: true, stop: false }), {});
 
-	const label = "pi-inspector-run-0001";
+	const label = RUN;
 	const blockId = h.rex.blockId(label);
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: label });
 	expect(h.rex.focused()).toBe("pi");
@@ -24,7 +22,7 @@ test("the first inspector opens in a new Bottom pane under Pi's pane, leaving fo
 		`Opened read-only Rex inspector ${blockId} for async run run-0001 in the Bottom pane. Closing it does not stop the run.\n`
 		+ "Controls inside the inspector: steer <message>, status.",
 	);
-	const bindingPath = join(context.target.asyncDir, "inspectors", "rex.json");
+	const bindingPath = bindingOf(context.target.asyncDir);
 	expect(readJson(bindingPath)).toEqual({
 		schemaVersion: 1,
 		kind: "rex-inspector",
@@ -54,7 +52,7 @@ test("a child inspector asked for with focus opens focused, with its own label a
 		`Opened read-only Rex inspector ${h.rex.blockId(label)} for async run run-0001 child 2 in the Bottom pane. `
 		+ "Closing it does not stop the run.\nControls inside the inspector: type guidance, steer <message>, stop, status.",
 	);
-	expect(readJson(join(context.target.asyncDir, "inspectors", "rex-2.json"))).toMatchObject({
+	expect(readJson(bindingOf(context.target.asyncDir, 2))).toMatchObject({
 		childIndex: 2,
 		lastFocusedAt: "2026-12-07T12:00:00.000Z",
 	});
@@ -93,10 +91,10 @@ test("asking again for the inspector in the Bottom pane leaves it there, focusin
 	const h = createHarness(tempRoot);
 	await h.startSession();
 	const context = h.context();
-	const label = "pi-inspector-run-0001";
+	const label = RUN;
 	await h.plugin().open(context, h.launch(context), {});
 	const blockId = h.rex.blockId(label);
-	const bindingPath = join(context.target.asyncDir, "inspectors", "rex.json");
+	const bindingPath = bindingOf(context.target.asyncDir);
 
 	await h.advance(5_000);
 	const again = await h.plugin().open(context, h.launch(context), {});
@@ -122,8 +120,8 @@ test("status reports an open inspector, then one the user closed, and changes no
 	await h.startSession();
 	const context = h.context();
 	await h.plugin().open(context, h.launch(context), {});
-	const blockId = h.rex.blockId("pi-inspector-run-0001");
-	const bindingPath = join(context.target.asyncDir, "inspectors", "rex.json");
+	const blockId = h.rex.blockId(RUN);
+	const bindingPath = bindingOf(context.target.asyncDir);
 	const binding = readJson(bindingPath);
 
 	expect(text(await h.plugin().status!(context))).toBe(
@@ -144,14 +142,14 @@ test("closing the Bottom pane's inspector closes the Bottom pane and removes its
 	await h.startSession();
 	const context = h.context();
 	await h.plugin().open(context, h.launch(context), {});
-	const blockId = h.rex.blockId("pi-inspector-run-0001");
+	const blockId = h.rex.blockId(RUN);
 	expect(statSync(dirname(h.stateFile)).mode & 0o777).toBe(0o700);
 
 	const closed = await h.plugin().close!(context);
 	expect(text(closed)).toBe(`Closed Rex inspector ${blockId} for async run run-0001. The run continues. The Bottom pane closed.`);
 	expect(h.rex.parentTab()).toBe("pi");
 	expect(h.plugin().owns(context)).toBe(false);
-	expect(existsSync(join(context.target.asyncDir, "inspectors", "rex.json"))).toBe(false);
+	expect(existsSync(bindingOf(context.target.asyncDir))).toBe(false);
 	expect(existsSync(h.stateFile)).toBe(false);
 });
 
@@ -160,7 +158,7 @@ test("closing an inspector the user already closed removes its binding", async (
 	await h.startSession();
 	const context = h.context();
 	await h.plugin().open(context, h.launch(context), {});
-	const blockId = h.rex.blockId("pi-inspector-run-0001");
+	const blockId = h.rex.blockId(RUN);
 	h.rex.closeBlock(blockId);
 
 	const closed = await h.plugin().close!(context);
@@ -178,7 +176,7 @@ test("close reaches the inspector through its own block after the Parent Pi's pa
 
 	const closed = await h.plugin().close!(context);
 	expect(closed.isError).toBeUndefined();
-	expect(() => h.rex.blockId("pi-inspector-run-0001")).toThrow();
+	expect(() => h.rex.blockId(RUN)).toThrow();
 	expect(h.plugin().owns(context)).toBe(false);
 });
 

@@ -1,17 +1,10 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { createFakeRex } from "./test/fake-rex.ts";
-import { createHarness, useTempRoots } from "./test/harness.ts";
+import { bindingOf, CHILD_0, CHILD_1, createHarness, RUN, useTempRoots } from "./test/harness.ts";
 
 const tempRoot = useTempRoots();
 
-const bindingOf = (asyncDir: string, index?: number) =>
-	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
-
-const RUN = "pi-inspector-run-0001";
-const CHILD_0 = "pi-inspector-run-0001-child-0";
-const CHILD_1 = "pi-inspector-run-0001-child-1";
 const CHILD_2 = "pi-inspector-run-0001-child-2";
 
 test("quitting Pi closes its inspectors in the Bottom pane, waiting and in a tab, and leaves another Pi's", async () => {

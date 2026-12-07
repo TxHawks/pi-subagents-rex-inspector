@@ -1,17 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { FAKE_REX_SERVER, type FakeRex } from "../test/fake-rex.ts";
-import { createHarness, text, useTempRoots } from "../test/harness.ts";
+import { bindingOf, CHILD_0, createHarness, readJson, RUN, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
-
-const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
-const bindingOf = (asyncDir: string, index?: number) =>
-	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
-
-const RUN = "pi-inspector-run-0001";
-const CHILD_0 = "pi-inspector-run-0001-child-0";
 
 /** Another Pi on the same machine: its own pane in a tab of its own, the same fake Rex and temp root. */
 function anotherPi(first: ReturnType<typeof createHarness>, options: { env?: NodeJS.ProcessEnv } = {}) {

@@ -1,17 +1,9 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { createHarness, PARENT_BLOCK, text, useTempRoots } from "../test/harness.ts";
+import { bindingOf, CHILD_0, CHILD_1, createHarness, PARENT_BLOCK, readJson, text, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
 
-const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
-const bindingOf = (asyncDir: string, index?: number) =>
-	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
-
 const TAB = { piSubagentsRexInspector: { placement: "tab" } };
-const CHILD_0 = "pi-inspector-run-0001-child-0";
-const CHILD_1 = "pi-inspector-run-0001-child-1";
 const STEPS = [{ agent: "reviewer", label: "auth checks" }, { agent: "scout", label: "find callers" }];
 
 test("with Placement tab, an inspector opens in a background tab right after the Parent Pi's tab and its inspector tabs", async () => {

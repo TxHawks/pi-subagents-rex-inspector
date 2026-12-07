@@ -2,14 +2,9 @@ import { expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InspectorContext } from "./types.ts";
-import { createHarness, PARENT_BLOCK, useTempRoots } from "../test/harness.ts";
+import { bindingOf, createHarness, PARENT_BLOCK, RUN, useTempRoots } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
-
-const bindingOf = (asyncDir: string, index?: number) =>
-	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
-
-const RUN = "pi-inspector-run-0001";
 
 /** pi-subagents rewrites the run's `status.json`. */
 function writeStatus(context: InspectorContext, status: Record<string, unknown>) {
