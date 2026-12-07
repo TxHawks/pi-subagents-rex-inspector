@@ -9,6 +9,7 @@ import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, read
 import { type BottomPaneSpot, closeInspectorBlock, openInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
 import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
 import type { InspectorSettings } from "./settings.ts";
+import { INSPECTOR_BLOCK_LABEL_PREFIX, openInTab, tabLabel } from "./tab.ts";
 import type { InspectorContext, InspectorLaunch, InspectorParams, InspectorPlugin, InspectorResult } from "./types.ts";
 
 export interface InspectorDeps {
@@ -60,7 +61,7 @@ function targetKey(target: Target): string {
 }
 
 const blockLabel = (target: Target) =>
-	`pi-inspector-${target.runId}${target.index === undefined ? "" : `-child-${target.index}`}`;
+	`${INSPECTOR_BLOCK_LABEL_PREFIX}${target.runId}${target.index === undefined ? "" : `-child-${target.index}`}`;
 
 /** The block layout every inspector opens with: pi-subagents' inspector runner, kept open after it exits. */
 const inspectorLayout = (ctx: InspectorContext, launch: InspectorLaunch) => ({
@@ -204,8 +205,12 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 			}
 
 			const address = { session: parent };
+			const tab = deps.settings().placement === "tab" ? tabLabel(target) : undefined;
 			const { blockId, nowWaiting } = await changeParentState(parent, rex, address, async (state, spot) => {
-				const placed = await openInBottomPane(spot, state, { binding: path, layout: inspectorLayout(ctx, launch), ratio: bottomPaneRatio(), focus });
+				const layout = inspectorLayout(ctx, launch);
+				const placed: { blockId: string; nowWaiting?: StateEntry } = tab === undefined
+					? await openInBottomPane(spot, state, { binding: path, layout, ratio: bottomPaneRatio(), focus })
+					: await openInTab(spot, state, { binding: path, label: tab, layout, focus });
 				writeBinding(path, {
 					schemaVersion: 1,
 					kind: "rex-inspector",
@@ -224,7 +229,8 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 				});
 				return placed;
 			});
-			return result(`Opened read-only Rex inspector ${blockId} for ${targetName(target)} in the Bottom pane. `
+			const where = tab === undefined ? "in the Bottom pane" : `in background tab "${tab}"`;
+			return result(`Opened read-only Rex inspector ${blockId} for ${targetName(target)} ${where}. `
 				+ (nowWaiting ? `${inspectorName(nowWaiting)} is now waiting in a minimized Floating window. ` : "")
 				+ `Closing it does not stop the run.\n${controls(target, launch)}`);
 		} catch (error) {

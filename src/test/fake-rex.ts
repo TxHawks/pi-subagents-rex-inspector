@@ -211,6 +211,23 @@ export function createFakeRex() {
 			revision++;
 			return ok({ revision });
 		}
+		if (method === "session.new_window") {
+			const block = newBlock(params.layout);
+			const window: FakeWindow = { id: id("window"), label: params.window_label ?? "", layers: [tiledLayer({ block_id: block.id })], focused: block.id };
+			windows.push(window);
+			if (params.focus === true) activeWindow = window.id;
+			revision++;
+			return ok({ window_id: window.id, block_ids: [block.id], revision });
+		}
+		if (method === "session.move_window") {
+			const window = windows.find((candidate) => candidate.id === params.window_id);
+			if (!window) return fail(3, `window ${params.window_id} not found (status=404 code=not_found)`);
+			windows.splice(windows.indexOf(window), 1);
+			const before = windows.findIndex((candidate) => candidate.id === params.before_window_id);
+			windows.splice(before === -1 ? windows.length : before, 0, window);
+			revision++;
+			return ok({ revision });
+		}
 		if (method === "session.focus_block") {
 			if (!locate(params.block_id)) return notFound(params.block_id);
 			focusBlock(params.block_id);
@@ -276,6 +293,10 @@ export function createFakeRex() {
 			return (windowOf(PARENT_BLOCK)?.layers ?? []).filter((layer) => layer.kind === "floating")
 				.map((layer) => ({ pane: describe(layer.layout), minimized: layer.minimized, bounds: layer.bounds }));
 		},
+		/** Every tab in tab order: its label and its panes, by block label. */
+		tabs(): { label: string; panes: PaneView }[] {
+			return windows.map((window) => ({ label: window.label, panes: describe(window.layers[0]!.layout) }));
+		},
 		/** The label of the block that receives typing: the active tab's focused block. */
 		focused(): string | undefined {
 			const window = windows.find((candidate) => candidate.id === activeWindow);
@@ -294,6 +315,12 @@ export function createFakeRex() {
 		/** The user focuses a block, which restores its minimized Floating window. */
 		focusBlock(blockId: string) {
 			focusBlock(existing(blockId));
+			revision++;
+		},
+		/** The user opens a tab of their own, in the background, at the end. Its block runs a shell. */
+		openTab(label: string) {
+			const block = newBlock({ block: { label: "shell", options: { command: ["zsh"] } } });
+			windows.push({ id: id("window"), label, layers: [tiledLayer({ block_id: block.id })], focused: block.id });
 			revision++;
 		},
 		/** The user moves a block with Rex's Move Pane to New Tab. */
