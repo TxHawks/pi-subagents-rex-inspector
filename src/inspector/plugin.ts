@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import type { Clock } from "../clock.ts";
 import { createKeyedQueue } from "../keyed-queue.ts";
 import { acquireLock } from "../lock-directory.ts";
@@ -52,7 +52,7 @@ function inspectorName(entry: StateEntry): string {
 }
 
 /** One queue per target: its run directory's realpath and child index. */
-function targetKey(target: Target): string {
+function targetKey(target: Pick<Target, "asyncDir" | "index">): string {
 	let asyncDir = target.asyncDir;
 	try {
 		asyncDir = realpathSync(asyncDir);
@@ -83,7 +83,19 @@ function controls(target: Target, launch: InspectorLaunch): string {
 	return `Controls inside the inspector: ${names.join(", ")}.`;
 }
 
-export function createInspector(deps: InspectorDeps): InspectorPlugin {
+/** A Rex inspector instance: the plugin pi-subagents calls, and the Parent Pi's own duties. */
+export interface Inspector {
+	plugin: InspectorPlugin;
+	/**
+	 * On quit: closes every inspector in this Parent Pi's state, wherever it is now, with no
+	 * swap-back, deletes their bindings and then the state file. A Stale pane is left open,
+	 * and an inspector Rex can't check is left alone. Each inspector is addressed by its own
+	 * block, so this works after the Parent Pi's pane is gone.
+	 */
+	closeParentPiInspectors(env: NodeJS.ProcessEnv, parentBlockId: string): Promise<void>;
+}
+
+export function createInspector(deps: InspectorDeps): Inspector {
 	const now = () => new Date(deps.clock.now()).toISOString();
 	const rexFor = (ctx: InspectorContext): RexClient => {
 		const binary = findRex(ctx.env);
@@ -294,7 +306,28 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 		}
 	};
 
-	return {
+	const closeParentPiInspectors = async (env: NodeJS.ProcessEnv, parentBlockId: string) => {
+		const binary = findRex(env);
+		if (!binary) return;
+		const rex = createRexClient(binary, deps.runner);
+		const { bottom, waiting, others } = readParentState(parentStatePath(parentBlockId));
+		await Promise.allSettled([...(bottom ? [bottom] : []), ...waiting, ...others].map(async (entry) => {
+			const hint = readBindingFile(entry.binding);
+			if (hint?.blockId !== entry.blockId) return;
+			await targetQueue.run(targetKey({ asyncDir: hint.asyncDir, index: hint.childIndex }), async () => {
+				const binding = readBindingFile(entry.binding);
+				if (binding?.blockId !== entry.blockId) return;
+				const found = await checkBinding(rex, binding);
+				if (found.state === "alive" || found.state === "exited") {
+					await rex.closeBlock({ server: binding.server, session: binding.blockId }, binding.blockId);
+				}
+				deleteBindingFor(entry.binding, binding.blockId);
+			});
+		}));
+		await withParentLock(parentBlockId, async (statePath) => rmSync(statePath, { force: true }));
+	};
+
+	const plugin: InspectorPlugin = {
 		name: "rex",
 		available: (ctx) => Boolean(ctx.env.REX_BLOCK),
 		owns: (ctx) => readBinding(ctx.target) !== undefined,
@@ -333,4 +366,5 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 
 		close: (ctx) => targetQueue.run(targetKey(ctx.target), () => closeInspector(ctx)),
 	};
+	return { plugin, closeParentPiInspectors };
 }

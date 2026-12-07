@@ -1,0 +1,38 @@
+import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { createHarness, useTempRoots } from "./test/harness.ts";
+
+const tempRoot = useTempRoots();
+
+const bindingOf = (asyncDir: string, index?: number) =>
+	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
+
+const RUN = "pi-inspector-run-0001";
+const CHILD_0 = "pi-inspector-run-0001-child-0";
+const CHILD_1 = "pi-inspector-run-0001-child-1";
+const CHILD_2 = "pi-inspector-run-0001-child-2";
+
+test("quitting Pi closes its inspectors in the Bottom pane, waiting and in a tab, and leaves another Pi's", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const [run, child0, child1] = [h.context(), h.context({ index: 0 }), h.context({ index: 1 })];
+	await h.plugin().open(run, h.launch(run), {});
+	h.rex.moveToNewTab(h.rex.blockId(RUN));
+	await h.plugin().open(child0, h.launch(child0), {});
+	await h.plugin().open(child1, h.launch(child1), {});
+	const other = createHarness(() => h.root, { rex: h.rex, env: { REX_BLOCK: h.rex.startPi("pi 2") } });
+	await other.startSession();
+	const child2 = other.context({ index: 2 });
+	await other.plugin().open(child2, other.launch(child2), {});
+
+	await h.shutdownSession("quit");
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(h.rex.floatingWindows()).toEqual([]);
+	for (const label of [RUN, CHILD_0, CHILD_1]) expect(() => h.rex.blockId(label)).toThrow();
+	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: CHILD_2 });
+	for (const context of [run, child0, child1]) expect(existsSync(bindingOf(context.target.asyncDir, context.target.index))).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
+	expect(other.plugin().owns(child2)).toBe(true);
+	expect(existsSync(other.stateFile)).toBe(true);
+});
