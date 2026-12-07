@@ -137,3 +137,20 @@ test("an inspector that exited while waiting is closed, and a fresh one opens in
 		others: [],
 	});
 });
+
+test("asking for an inspector the user closed opens a fresh one in its place", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const goneBlock = h.rex.blockId(RUN);
+	h.rex.closeBlock(goneBlock);
+
+	const result = await h.plugin().open(run, h.launch(run), {});
+	const freshBlock = h.rex.blockId(RUN);
+	expect(freshBlock).not.toBe(goneBlock);
+	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. Closing it does not stop the run.\n`);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(readJson(bindingOf(run.target.asyncDir)).blockId).toBe(freshBlock);
+	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
+});
