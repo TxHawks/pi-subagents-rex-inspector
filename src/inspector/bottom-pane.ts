@@ -73,3 +73,26 @@ export async function swapBackIntoBottomPane(spot: BottomPaneSpot, state: Parent
 	state.waiting.push(displaced);
 	return { nowWaiting: displaced };
 }
+
+/**
+ * Closes an inspector's block. From the Bottom pane, the inspector that waited last swaps
+ * back first, so the Parent Pi doesn't resize; with nothing waiting, the Bottom pane goes
+ * away. Anywhere else only the block closes, and a Waiting inspector's Floating window with it.
+ */
+export async function closeInspectorBlock(spot: BottomPaneSpot, state: ParentState, blockId: string): Promise<{
+	fromBottomPane: boolean;
+	swappedBack?: StateEntry;
+}> {
+	const { rex, address } = spot;
+	if (state.bottom?.blockId !== blockId) {
+		await rex.closeBlock(address, blockId);
+		state.waiting = state.waiting.filter((entry) => entry.blockId !== blockId);
+		state.others = state.others.filter((entry) => entry.blockId !== blockId);
+		return { fromBottomPane: false };
+	}
+	const swappedBack = state.waiting.pop();
+	if (swappedBack) await rex.swapBlocks(address, swappedBack.blockId, blockId);
+	await rex.closeBlock(address, blockId);
+	state.bottom = swappedBack;
+	return { fromBottomPane: true, swappedBack };
+}

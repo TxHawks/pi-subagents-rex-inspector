@@ -101,3 +101,25 @@ test("asking for a Waiting inspector after the user closed the Bottom pane moves
 	expect(text(result)).toBe(`Rex inspector ${runBlock} for async run run-0001 was waiting; swapped it back into the Bottom pane.`);
 	expect(readJson(h.stateFile)).toEqual({ bottom: { blockId: runBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
 });
+
+test("closing the Bottom pane's inspector swaps back the inspector that waited last", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child0 = h.context({ index: 0 });
+	const child1 = h.context({ index: 1 });
+	for (const context of [run, child0, child1]) await h.plugin().open(context, h.launch(context), {});
+	const child1Block = h.rex.blockId(CHILD_1);
+
+	const closed = await h.plugin().close!(child1);
+	expect(text(closed)).toBe(`Closed Rex inspector ${child1Block} for async run run-0001 child 1. The run continues. `
+		+ "Child inspector run-0001 child 0 swapped back into the Bottom pane.");
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
+	expect(h.rex.floatingWindows()).toEqual([{ pane: RUN, minimized: true, bounds: WAITING_BOUNDS }]);
+	expect(h.plugin().owns(child1)).toBe(false);
+	expect(readJson(h.stateFile)).toEqual({
+		bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child0.target.asyncDir, 0) },
+		waiting: [{ blockId: h.rex.blockId(RUN), binding: bindingOf(run.target.asyncDir) }],
+		others: [],
+	});
+});

@@ -3,7 +3,7 @@ import { createRexClient, type RexAddress, type RexClient, RexError, type Runner
 import { findRex } from "../rex/lookup.ts";
 import { locateBlock } from "../rex/view.ts";
 import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, readBindingFile, writeBinding } from "./binding.ts";
-import { type BottomPaneSpot, openInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
+import { type BottomPaneSpot, closeInspectorBlock, openInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
 import { checkParentState, type ParentState, readParentState, type StateEntry, stateFilePath, withoutBlock, writeParentState } from "./parent-state.ts";
 import type { InspectorSettings } from "./settings.ts";
 import type { InspectorContext, InspectorLaunch, InspectorPlugin, InspectorResult } from "./types.ts";
@@ -223,11 +223,13 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 					forget(binding, path);
 					return result(`Rex inspector ${binding.blockId} for ${targetName(target)} was already closed; removed its binding.`);
 				}
-				const wasBottom = readParentState(parentStatePath(binding.parentBlockId)).bottom?.blockId === binding.blockId;
-				await rex.closeBlock({ server: binding.server, session: binding.blockId }, binding.blockId);
-				forget(binding, path);
+				const address = { server: binding.server, session: binding.blockId };
+				const closed = await changeParentState(binding.parentBlockId, rex, address,
+					(state, spot) => closeInspectorBlock(spot, state, binding.blockId));
+				deleteBindingFor(path, binding.blockId);
 				return result(`Closed Rex inspector ${binding.blockId} for ${targetName(target)}. The run continues.`
-					+ (wasBottom ? " The Bottom pane closed." : ""));
+					+ (closed.swappedBack ? ` ${inspectorName(closed.swappedBack)} swapped back into the Bottom pane.`
+						: closed.fromBottomPane ? " The Bottom pane closed." : ""));
 			} catch (error) {
 				return errorResult(error);
 			}
