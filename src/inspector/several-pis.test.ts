@@ -108,3 +108,21 @@ test("asking for another Pi's Waiting inspector leaves it there, focusing it onl
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");
 	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: h.rex.blockId(CHILD_0) }, waiting: [{ blockId: runBlock }] });
 });
+
+test("asking for an Orphan's inspector focuses it where it is, and it stays there", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const runBlock = h.rex.blockId(RUN);
+	h.rex.closeBlock(h.env.REX_BLOCK!);
+	const other = anotherPi(h);
+	await other.startSession();
+	const asked = other.context();
+
+	const focused = await other.plugin().open(asked, other.launch(asked), { focus: true });
+	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in tab "pi"; focused it; it stays there.`);
+	expect(other.rex.focused()).toBe(RUN);
+	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ blockId: runBlock, parentBlockId: h.env.REX_BLOCK });
+	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");
+});
