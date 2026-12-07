@@ -1,6 +1,6 @@
 // A minimal in-memory Rex behind the command-runner boundary: one server, one session,
 // tabs (windows) holding tiled blocks and Floating windows (layers), each block with a
-// runner pid, and focus.
+// runner pid and exit, and focus.
 // It answers only the `rex` calls the plugin makes, and refuses any call without
 // `--autostart=false --timeout 3s` or addressed to a session it can't resolve.
 import type { CommandResult, Runner } from "../rex/client.ts";
