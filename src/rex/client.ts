@@ -1,8 +1,5 @@
 import { spawn } from "node:child_process";
-
-function hasExitCode(payload: unknown): boolean {
-	return typeof payload === "object" && payload !== null && "exit_code" in payload && Number.isInteger(payload.exit_code);
-}
+import type { SessionView } from "./view.ts";
 
 export interface CommandResult {
 	code: number | null;
@@ -12,66 +9,93 @@ export interface CommandResult {
 
 export type Runner = (binary: string, args: string[], options?: { signal?: AbortSignal }) => Promise<CommandResult>;
 
-export interface PaneOptions {
-	anchor: string;
-	direction: "right" | "below";
-	ratio: number;
-	label: string;
-	cwd: string;
-	argv: string[];
+export type RexErrorCode = "REX_UNAVAILABLE" | "TIMEOUT" | "NOT_FOUND" | "VALIDATION_ERROR";
+
+export class RexError extends Error {
+	/** `rex`'s exit code, when it ran: 3 means a target wasn't found, 4 that the server wasn't reachable. */
+	constructor(readonly code: RexErrorCode, message: string, readonly exitCode?: number | null) {
+		super(message);
+	}
 }
 
-// `session` is anything Rex accepts as a session; the inspector passes its Parent Pi's $REX_BLOCK.
-export function createRexClient(binary: string, session: string, runner: Runner = runCommand) {
-	const run = (args: string[], options?: { signal?: AbortSignal }) =>
-		runner(binary, ["--autostart=false", "--timeout", "3s", ...args], options);
-	const listPaneIds = async (options?: { signal?: AbortSignal }): Promise<Set<string>> => {
-		const result = await run(["block", "ls", "-s", session, "-q", "--short=false"], options);
-		if (result.code !== 0) throw new Error(result.stderr || "Rex block listing failed");
-		return new Set(result.stdout.split(/\s+/).filter(Boolean));
+/**
+ * Where a Rex call goes: `session` is anything Rex accepts as a session, such as a block id
+ * in it. Without `server`, the call goes to the server the Pi process's env names.
+ */
+export interface RexAddress {
+	server?: string;
+	session: string;
+}
+
+export interface BlockProcess {
+	pid?: number;
+}
+
+function failure(result: CommandResult): RexError {
+	const message = result.stderr.trim().replace(/^Error: /, "") || `rex exited with code ${result.code}`;
+	const code: RexErrorCode = /timed out|deadline exceeded/.test(message) ? "TIMEOUT"
+		: result.code === 4 ? "REX_UNAVAILABLE"
+		: result.code === 3 ? "NOT_FOUND"
+		: "VALIDATION_ERROR";
+	return new RexError(code, message, result.code);
+}
+
+export function createRexClient(binary: string, runner: Runner) {
+	const run = async (args: string[], server?: string): Promise<unknown> => {
+		let result: CommandResult;
+		try {
+			result = await runner(binary, ["--autostart=false", "--timeout", "3s", ...(server ? ["-S", server] : []), ...args]);
+		} catch (error) {
+			throw new RexError("REX_UNAVAILABLE", `could not run ${binary}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		if (result.code !== 0) throw failure(result);
+		try {
+			return result.stdout.trim() ? JSON.parse(result.stdout) : {};
+		} catch {
+			throw new RexError("VALIDATION_ERROR", `rex ${args.slice(0, 2).join(" ")} returned output that isn't JSON`);
+		}
 	};
-	const paneProcess = async (blockId: string, options?: { signal?: AbortSignal }): Promise<"running" | "exited" | "unknown"> => {
-		const result = await run(["block", "call", "-s", session, "-b", blockId, "process"], options);
-		options?.signal?.throwIfAborted();
-		if (result.code !== 0) return "unknown";
-		const data = JSON.parse(result.stdout);
-		if (hasExitCode(data?.last_exit)) return "exited";
-		return data?.last_exit === null ? "running" : "unknown";
-	};
+	const api = (address: RexAddress, method: string, params: object = {}) =>
+		run(["api", "call", "-s", address.session, method, JSON.stringify(params)], address.server) as Promise<Record<string, unknown>>;
 	return {
-		listPaneIds,
-		paneProcess,
-		focusPane(blockId: string) {
-			return run(["block", "focus", blockId, "-s", session]);
+		/** The probe: the server's endpoint and Rex's version. */
+		async whoami(): Promise<{ server: string; rexVersion: string }> {
+			const data = await run(["whoami", "--json"]) as Record<string, unknown>;
+			if (typeof data.endpoint !== "string") throw new RexError("VALIDATION_ERROR", "rex whoami returned no endpoint");
+			return { server: data.endpoint, rexVersion: typeof data.rex_version === "string" ? data.rex_version : "unknown" };
 		},
-		async focusedBlockId(): Promise<string | undefined> {
-			const result = await run(["api", "call", "session.view", "-s", session]);
-			if (result.code !== 0) throw new Error(result.stderr || "Rex session view failed");
-			const view = JSON.parse(result.stdout);
-			const window = Array.isArray(view?.windows)
-				? view.windows.find((window: { window_id?: unknown } | null) => window?.window_id === view.active_window_id)
-				: undefined;
-			return typeof window?.focused_block_id === "string" ? window.focused_block_id : undefined;
+		view: (address: RexAddress) => api(address, "session.view") as Promise<unknown> as Promise<SessionView>,
+		/** Opens a split next to `anchor_id` and returns the new block's id. */
+		async newSplit(address: RexAddress, params: {
+			anchor_id: string;
+			direction: "vertical";
+			side: "after";
+			ratio: number;
+			layout: object;
+			focus: boolean;
+		}): Promise<string> {
+			const data = await api(address, "session.new_split", params);
+			const blockId = Array.isArray(data.block_ids) ? data.block_ids[0] : undefined;
+			if (typeof blockId !== "string") throw new RexError("VALIDATION_ERROR", "session.new_split returned no block id");
+			return blockId;
 		},
-		closePane(blockId: string) {
-			return run(["block", "close", blockId, "-s", session]);
+		async focusBlock(address: RexAddress, blockId: string): Promise<void> {
+			await api(address, "session.focus_block", { block_id: blockId });
 		},
-		async openPane(options: PaneOptions): Promise<string> {
-			const result = await run([
-				"split", "-s", session, "-b", options.anchor, `--split=${options.direction}`,
-				"--ratio", String(options.ratio), "--focus=false", "--label", options.label,
-				"-c", options.cwd, "--shell=none", "--keep-open", "--json", "--", ...options.argv,
-			]);
-			if (result.code !== 0) throw new Error(result.stderr || "Rex split failed");
-			try {
-				const data = JSON.parse(result.stdout);
-				const id: unknown = data.block_ids?.[0];
-				if (typeof id === "string" && id) return id;
-			} catch { /* Report the missing block ID below. */ }
-			throw new Error("Rex split returned no usable block ID");
+		/** The block's program, or a NOT_FOUND error once the block is gone. */
+		async blockProcess(address: RexAddress, blockId: string): Promise<BlockProcess> {
+			const data = await run(["block", "call", "-s", address.session, "-b", blockId, "process"], address.server) as {
+				child?: { pid?: unknown };
+			};
+			return { pid: typeof data.child?.pid === "number" ? data.child.pid : undefined };
+		},
+		async closeBlock(address: RexAddress, blockId: string): Promise<void> {
+			await run(["block", "close", blockId, "-s", address.session], address.server);
 		},
 	};
 }
+
+export type RexClient = ReturnType<typeof createRexClient>;
 
 export const runCommand: Runner = (binary, args, options) => new Promise((resolve, reject) => {
 	const proc = spawn(binary, args, { shell: false, stdio: ["ignore", "pipe", "pipe"] });
@@ -93,5 +117,3 @@ export const runCommand: Runner = (binary, args, options) => new Promise((resolv
 	if (options?.signal?.aborted) abort();
 	else options?.signal?.addEventListener("abort", abort, { once: true });
 });
-
-export type RexClient = ReturnType<typeof createRexClient>;

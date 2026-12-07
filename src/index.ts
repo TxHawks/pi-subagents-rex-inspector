@@ -36,12 +36,17 @@ function defaultDeps(): ExtensionDeps {
  */
 export function createExtension(deps: ExtensionDeps): (pi: ExtensionAPI) => void {
 	return (pi) => {
-		const inspector = createInspector({ runner: deps.runner, clock: deps.clock });
+		const plugin = createInspector({
+			runner: deps.runner,
+			clock: deps.clock,
+			stateRoot: deps.stateRoot,
+			settings: () => resolveSettings(deps.env, readNamespace(pi)).settings,
+		});
 		let registration: InspectorRegistration | undefined;
 		pi.on("session_start", (_event, ctx) => {
 			registration?.dispose();
 			registration = undefined;
-			const request: InspectorRegistrationRequest = { version: 1, plugin: inspector.plugin };
+			const request: InspectorRegistrationRequest = { version: 1, plugin };
 			pi.events.emit(INSPECTOR_REGISTER_EVENT, request);
 			if (request.result?.ok) registration = request.result.registration;
 
@@ -49,10 +54,9 @@ export function createExtension(deps: ExtensionDeps): (pi: ExtensionAPI) => void
 			const { problems } = resolveSettings(deps.env, readNamespace(pi));
 			if (problems.length > 0) ctx.ui.notify(settingsWarning(problems), "warning");
 		});
-		pi.on("session_shutdown", async () => {
+		pi.on("session_shutdown", () => {
 			registration?.dispose();
 			registration = undefined;
-			await inspector.shutdown();
 		});
 	};
 }
