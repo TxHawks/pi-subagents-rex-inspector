@@ -10,6 +10,20 @@ A Pi package that registers a `rex` inspector plugin with pi-subagents, so pi-su
 - Requires pi-subagents 0.90.0 or later.
 - Rex, with its `rex` executable in `$REX_BIN_DIR` or on `PATH`.
 
+## Closing
+
+- **Quitting Pi** closes every inspector its pane opened, wherever it is now: the Bottom pane, Waiting inspectors and inspectors in tabs. Nothing swaps back while they close. A pane Rex restarted with a shell in place of the inspector is left open. This also works when Pi quits because you closed its pane.
+- **`/reload`, `/new`, `/resume` and `/fork`** close nothing. The next Pi in the same pane carries on with the same Bottom pane and Waiting inspectors.
+- Only the Pi in the pane that opened an inspector closes it on quit. Runner children, which run inside that pane, never do.
+
+## Several Pis
+
+- **Any Pi can report on or close any inspector,** including one another Pi opened, through `inspector.status` and `inspector.close`. That works from a Pi outside Rex too, as long as `rex` can be found.
+- **Asking for another Pi's inspector** leaves it where it is: in that Pi's Bottom pane, Waiting or in a tab. With focus requested, it's focused there. Results say `another Pi's` for its spots, and name the Rex session or server when it's not yours.
+- **Closing another Pi's Bottom pane inspector** swaps that Pi's previous inspector back, as it would for that Pi.
+- **If another Pi's inspector has exited, was closed, or no longer runs,** asking for it opens a fresh one under your own Placement.
+- **Orphans,** inspectors whose Pi's pane is gone, stay open until you close them by hand or with `inspector.close` from any Pi.
+
 ## Settings
 
 Put the options under `piSubagentsRexInspector` in your user `settings.json` or in a project's `.pi/settings.json`:
