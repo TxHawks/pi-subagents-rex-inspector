@@ -37,7 +37,7 @@ function defaultDeps(): ExtensionDeps {
  */
 export function createExtension(deps: ExtensionDeps): (pi: ExtensionAPI) => void {
 	return (pi) => {
-		const { plugin, closeParentPiInspectors } = createInspector({
+		const { plugin, closeParentPiInspectors, startCloser, stopCloser } = createInspector({
 			runner: deps.runner,
 			clock: deps.clock,
 			stateRoot: deps.stateRoot,
@@ -50,13 +50,16 @@ export function createExtension(deps: ExtensionDeps): (pi: ExtensionAPI) => void
 			const request: InspectorRegistrationRequest = { version: 1, plugin };
 			pi.events.emit(INSPECTOR_REGISTER_EVENT, request);
 			if (request.result?.ok) registration = request.result.registration;
+			// Only a Pi in a Rex pane whose registration was accepted is a Parent Pi; runner children inherit REX_BLOCK but are never accepted.
+			if (registration && deps.env.REX_BLOCK) startCloser(deps.env, deps.env.REX_BLOCK);
+			else stopCloser();
 
 			if (!ctx.hasUI || !deps.env.REX_BLOCK) return;
 			const { problems } = resolveSettings(deps.env, readNamespace(pi));
 			if (problems.length > 0) ctx.ui.notify(settingsWarning(problems), "warning");
 		});
 		pi.on("session_shutdown", async (event) => {
-			// Only a Pi in a Rex pane whose registration was accepted is a Parent Pi; runner children inherit REX_BLOCK but are never accepted.
+			stopCloser();
 			const parentBlockId = registration && deps.env.REX_BLOCK;
 			registration?.dispose();
 			registration = undefined;

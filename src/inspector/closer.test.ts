@@ -1,0 +1,165 @@
+import { expect, test } from "bun:test";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { InspectorContext } from "./types.ts";
+import { createHarness, PARENT_BLOCK, useTempRoots } from "../test/harness.ts";
+
+const tempRoot = useTempRoots();
+
+const bindingOf = (asyncDir: string, index?: number) =>
+	join(asyncDir, "inspectors", index === undefined ? "rex.json" : `rex-${index}.json`);
+
+const RUN = "pi-inspector-run-0001";
+
+/** pi-subagents rewrites the run's `status.json`. */
+function writeStatus(context: InspectorContext, status: Record<string, unknown>) {
+	writeFileSync(join(context.target.asyncDir, "status.json"), JSON.stringify({ runId: context.target.runId, ...status }));
+}
+
+test("an inspector closes 60 s after its run is Finished", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	writeStatus(run, { state: "complete", endedAt: h.now() });
+
+	await h.advance(59_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	await h.advance(2_000);
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
+});
+
+test("a run that's resumed drops its countdown, and one with no finish time counts from when the closer saw it Finished", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	writeStatus(run, { state: "complete" });
+	await h.advance(40_000);
+	writeStatus(run, { state: "running" });
+	await h.advance(10_000);
+	writeStatus(run, { state: "complete" });
+
+	// The next check, 2 s on, first sees it Finished again.
+	await h.advance(59_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	await h.advance(3_000);
+	expect(h.rex.parentTab()).toBe("pi");
+});
+
+test("an inspector whose run's status.json was deleted closes 60 s after the closer noticed", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	rmSync(join(run.target.asyncDir, "status.json"));
+
+	// The first check, 2 s on, notices.
+	await h.advance(61_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	await h.advance(1_000);
+	expect(h.rex.parentTab()).toBe("pi");
+});
+
+test("a Child inspector in the Bottom pane closes once its child is Finished, and the Waiting Run inspector swaps back", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child, h.launch(child), {});
+	writeStatus(run, { state: "running", steps: [{ status: "complete", endedAt: h.now() }, { status: "running" }] });
+
+	await h.advance(61_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(h.rex.floatingWindows()).toEqual([]);
+	expect(existsSync(bindingOf(child.target.asyncDir, 0))).toBe(false);
+	expect(h.plugin().owns(run)).toBe(true);
+});
+
+test("a Pi's closer closes only its own inspectors and leaves another Pi's", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const other = createHarness(() => h.root, { rex: h.rex, env: { REX_BLOCK: h.rex.startPi("pi 2") } });
+	await other.startSession();
+	const otherRun = other.context({ runId: "run-0002" });
+	await other.plugin().open(otherRun, other.launch(otherRun), {});
+	writeStatus(run, { state: "complete", endedAt: h.now() });
+	writeStatus(otherRun, { state: "complete", endedAt: h.now() });
+
+	await h.advance(61_000);
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: "pi-inspector-run-0002" });
+	expect(other.plugin().owns(otherRun)).toBe(true);
+});
+
+test("after /reload the next Pi in the pane carries on the countdown from saved data", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	writeStatus(run, { state: "complete", endedAt: h.now() });
+	await h.advance(30_000);
+	await h.shutdownSession("reload");
+
+	const next = createHarness(() => h.root, { rex: h.rex, startAt: h.now() });
+	await next.startSession({ reason: "reload" });
+	await next.advance(29_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	await next.advance(2_000);
+	expect(h.rex.parentTab()).toBe("pi");
+});
+
+test("a Pi's closer stops at session_shutdown", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	writeStatus(run, { state: "complete", endedAt: h.now() });
+	await h.shutdownSession("new");
+
+	await h.advance(120_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+});
+
+test("with lingerSeconds \"never\" an inspector stays open after its run is Finished", async () => {
+	const h = createHarness(tempRoot, { settings: { piSubagentsRexInspector: { lingerSeconds: "never" } } });
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	writeStatus(run, { state: "complete", endedAt: h.now() });
+
+	await h.advance(600_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	expect(existsSync(bindingOf(run.target.asyncDir))).toBe(true);
+});
+
+test("with lingerSeconds 0 an inspector closes at the next check after its run is Finished", async () => {
+	const h = createHarness(tempRoot, { env: { REX_BLOCK: PARENT_BLOCK, PI_SUBAGENTS_REX_INSPECTOR_LINGER_SECONDS: "0" } });
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	writeStatus(run, { state: "stopped", endedAt: h.now() });
+
+	await h.advance(2_000);
+	expect(h.rex.parentTab()).toBe("pi");
+});
+
+test("asking for an inspector after its run is Finished moves its deadline to 60 s after that request", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	writeStatus(run, { state: "failed", endedAt: h.now() });
+
+	await h.advance(40_000);
+	await h.plugin().open(run, h.launch(run), {});
+	await h.advance(59_000);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
+	await h.advance(2_000);
+	expect(h.rex.parentTab()).toBe("pi");
+});
