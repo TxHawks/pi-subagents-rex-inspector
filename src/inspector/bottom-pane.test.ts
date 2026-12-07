@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHarness, text, useTempRoots } from "../test/harness.ts";
 
@@ -122,4 +122,91 @@ test("closing the Bottom pane's inspector swaps back the inspector that waited l
 		waiting: [{ blockId: h.rex.blockId(RUN), binding: bindingOf(run.target.asyncDir) }],
 		others: [],
 	});
+});
+
+test("closing a Waiting inspector closes only it and its Floating window", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child, h.launch(child), {});
+	const runBlock = h.rex.blockId(RUN);
+
+	const closed = await h.plugin().close!(run);
+	expect(text(closed)).toBe(`Closed Rex inspector ${runBlock} for async run run-0001. The run continues.`);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
+	expect(h.rex.floatingWindows()).toEqual([]);
+	expect(readJson(h.stateFile)).toEqual({
+		bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) },
+		waiting: [],
+		others: [],
+	});
+});
+
+test("an inspector moved from the Bottom pane to a tab is tracked as another inspector and never pulled back", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	const runBlock = h.rex.blockId(RUN);
+	h.rex.moveToNewTab(runBlock);
+
+	await h.plugin().open(child, h.launch(child), {});
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
+	expect(h.rex.floatingWindows()).toEqual([]);
+	expect(readJson(h.stateFile)).toEqual({
+		bottom: { blockId: h.rex.blockId(CHILD_0), binding: bindingOf(child.target.asyncDir, 0) },
+		waiting: [],
+		others: [{ blockId: runBlock, binding: bindingOf(run.target.asyncDir) }],
+	});
+
+	const asked = await h.plugin().open(run, h.launch(run), {});
+	expect(text(asked)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in tab "Window 0190a0b1".`);
+	expect(h.rex.focused()).toBe("pi");
+	await h.plugin().open(run, h.launch(run), { focus: true });
+	expect(h.rex.focused()).toBe(RUN);
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
+});
+
+test("a Waiting inspector moved to a tab doesn't swap back when the Bottom pane's inspector closes", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child = h.context({ index: 0 });
+	await h.plugin().open(run, h.launch(run), {});
+	await h.plugin().open(child, h.launch(child), {});
+	h.rex.moveToNewTab(h.rex.blockId(RUN));
+
+	const closed = await h.plugin().close!(child);
+	expect(text(closed)).toEndWith("The run continues. The Bottom pane closed.");
+	expect(h.rex.parentTab()).toBe("pi");
+	expect(readJson(h.stateFile)).toEqual({
+		waiting: [],
+		others: [{ blockId: h.rex.blockId(RUN), binding: bindingOf(run.target.asyncDir) }],
+	});
+});
+
+test("another inspector is forgotten once its block is gone or its binding names another block", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	const child0 = h.context({ index: 0 });
+	const child1 = h.context({ index: 1 });
+	await h.plugin().open(run, h.launch(run), {});
+	h.rex.moveToNewTab(h.rex.blockId(RUN));
+	await h.plugin().open(child0, h.launch(child0), {});
+	h.rex.moveToNewTab(h.rex.blockId(CHILD_0));
+	h.rex.closeBlock(h.rex.blockId(RUN));
+	const child0Binding = bindingOf(child0.target.asyncDir, 0);
+	writeFileSync(child0Binding, JSON.stringify({ ...readJson(child0Binding), blockId: "block:0190a0b1-0000-7000-8000-0000000000ff" }));
+
+	await h.plugin().open(child1, h.launch(child1), {});
+	expect(readJson(h.stateFile)).toEqual({
+		bottom: { blockId: h.rex.blockId(CHILD_1), binding: bindingOf(child1.target.asyncDir, 1) },
+		waiting: [],
+		others: [],
+	});
+	expect(h.rex.blockId(CHILD_0)).toBeString();
 });
