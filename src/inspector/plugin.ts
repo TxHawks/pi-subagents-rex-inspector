@@ -2,8 +2,9 @@ import type { Clock } from "../clock.ts";
 import { createRexClient, type RexClient, RexError, type Runner } from "../rex/client.ts";
 import { findRex } from "../rex/lookup.ts";
 import { locateBlock } from "../rex/view.ts";
-import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, writeBinding } from "./binding.ts";
-import { readParentState, stateFilePath, withoutBlock, writeParentState } from "./parent-state.ts";
+import { bindingPath, deleteBindingFor, type InspectorBinding, readBinding, readBindingFile, writeBinding } from "./binding.ts";
+import { openInBottomPane } from "./bottom-pane.ts";
+import { readParentState, type StateEntry, stateFilePath, withoutBlock, writeParentState } from "./parent-state.ts";
 import type { InspectorSettings } from "./settings.ts";
 import type { InspectorContext, InspectorLaunch, InspectorPlugin, InspectorResult } from "./types.ts";
 
@@ -32,8 +33,25 @@ function errorResult(error: unknown): InspectorResult {
 const targetName = (target: Target) =>
 	`async run ${target.runId}${target.index === undefined ? "" : ` child ${target.index}`}`;
 
+/** `Run inspector <runId>` or `Child inspector <runId> child <N>`, from the entry's binding. */
+function inspectorName(entry: StateEntry): string {
+	const binding = readBindingFile(entry.binding);
+	if (!binding) return `Rex inspector ${entry.blockId}`;
+	return binding.childIndex === undefined
+		? `Run inspector ${binding.runId}`
+		: `Child inspector ${binding.runId} child ${binding.childIndex}`;
+}
+
 const blockLabel = (target: Target) =>
 	`pi-inspector-${target.runId}${target.index === undefined ? "" : `-child-${target.index}`}`;
+
+/** The block layout every inspector opens with: pi-subagents' inspector runner, kept open after it exits. */
+const inspectorLayout = (ctx: InspectorContext, launch: InspectorLaunch) => ({
+	block: { flavor: "com.superlogical.terminal.shell", label: blockLabel(ctx.target), options: {
+		shell: "none", command: [launch.executable, ...launch.argv], cwd: ctx.target.status.cwd ?? ctx.cwd,
+		exit: { on_completion: false },
+	} },
+});
 
 function controls(target: Target, launch: InspectorLaunch): string {
 	const names = [
@@ -119,17 +137,14 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 					forget(existing, path);
 				}
 
-				const blockId = await rex.newSplit({ session: parent }, {
-					anchor_id: parent,
-					direction: "vertical",
-					side: "after",
-					ratio: (100 - deps.settings().bottomPanePercent) / 100,
-					focus,
-					layout: { block: { flavor: "com.superlogical.terminal.shell", label: blockLabel(target), options: {
-						shell: "none", command: [launch.executable, ...launch.argv], cwd: target.status.cwd ?? ctx.cwd,
-						exit: { on_completion: false },
-					} } },
-				});
+				const address = { session: parent };
+				const statePath = parentStatePath(parent);
+				const state = readParentState(statePath);
+				const { blockId, nowWaiting } = await openInBottomPane(
+					{ rex, address, view: await rex.view(address), parentBlockId: parent },
+					state,
+					{ binding: path, layout: inspectorLayout(ctx, launch), ratio: (100 - deps.settings().bottomPanePercent) / 100, focus },
+				);
 				writeBinding(path, {
 					schemaVersion: 1,
 					kind: "rex-inspector",
@@ -146,15 +161,9 @@ export function createInspector(deps: InspectorDeps): InspectorPlugin {
 					...(focus ? { lastFocusedAt: requestedAt } : {}),
 					lastRequestedAt: requestedAt,
 				});
-				// Until swapping exists, a newer Bottom pane leaves the previous one tracked as another inspector.
-				const statePath = parentStatePath(parent);
-				const state = readParentState(statePath);
-				writeParentState(statePath, {
-					bottom: { blockId, binding: path },
-					waiting: state.waiting,
-					others: state.bottom ? [...state.others, state.bottom] : state.others,
-				});
+				writeParentState(statePath, state);
 				return result(`Opened read-only Rex inspector ${blockId} for ${targetName(target)} in the Bottom pane. `
+					+ (nowWaiting ? `${inspectorName(nowWaiting)} is now waiting in a minimized Floating window. ` : "")
 					+ `Closing it does not stop the run.\n${controls(target, launch)}`);
 			} catch (error) {
 				return errorResult(error);

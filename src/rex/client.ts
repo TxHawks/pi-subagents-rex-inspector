@@ -79,6 +79,27 @@ export function createRexClient(binary: string, runner: Runner) {
 			if (typeof blockId !== "string") throw new RexError("VALIDATION_ERROR", "session.new_split returned no block id");
 			return blockId;
 		},
+		/** Opens a Floating window over a tab and returns its layer and block ids. */
+		async newLayer(address: RexAddress, params: {
+			window_id: string;
+			bounds: number[];
+			layout: object;
+			focus: false;
+		}): Promise<{ layerId: string; blockId: string }> {
+			const data = await api(address, "session.new_layer", params);
+			const blockId = Array.isArray(data.block_ids) ? data.block_ids[0] : undefined;
+			if (typeof data.layer_id !== "string" || typeof blockId !== "string") {
+				throw new RexError("VALIDATION_ERROR", "session.new_layer returned no layer or block id");
+			}
+			return { layerId: data.layer_id, blockId };
+		},
+		/** Swaps two blocks' places, keeping every split size. */
+		async swapBlocks(address: RexAddress, blockId: string, otherBlockId: string): Promise<void> {
+			await api(address, "session.swap_blocks", { block_id: blockId, other_block_id: otherBlockId });
+		},
+		async minimizeLayer(address: RexAddress, layerId: string): Promise<void> {
+			await api(address, "session.set_layer_state", { layer_id: layerId, state: "minimized" });
+		},
 		async focusBlock(address: RexAddress, blockId: string): Promise<void> {
 			await api(address, "session.focus_block", { block_id: blockId });
 		},

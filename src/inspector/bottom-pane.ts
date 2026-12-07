@@ -1,0 +1,53 @@
+// The Bottom pane: the one pane under the Parent Pi's pane that shows the current inspector.
+// Inspectors swapped out of it become Waiting inspectors in minimized Floating windows.
+// Each function acts in Rex and updates the Parent Pi's state to match; the caller holds
+// that state's lock and saves it.
+import { type RexAddress, type RexClient, RexError } from "../rex/client.ts";
+import { locateBlock, type SessionView } from "../rex/view.ts";
+import type { ParentState, StateEntry } from "./parent-state.ts";
+
+/** Where a Waiting inspector's Floating window sits when the user restores it: bottom-right. */
+export const WAITING_BOUNDS = [0.55, 0.5, 0.42, 0.45];
+
+/** Where the Bottom pane is: the Parent Pi's block, in a session `address` reaches, as `view` shows it. */
+export interface BottomPaneSpot {
+	rex: RexClient;
+	address: RexAddress;
+	view: SessionView;
+	parentBlockId: string;
+}
+
+/**
+ * Opens a new inspector block in the Bottom pane. Without a Bottom pane, a new split under
+ * the Parent Pi's pane makes one. Otherwise the block opens in a Floating window, swaps
+ * places with the Bottom pane's inspector, and that window is minimized with the old
+ * inspector in it, so the Parent Pi never resizes.
+ */
+export async function openInBottomPane(spot: BottomPaneSpot, state: ParentState, open: {
+	binding: string;
+	layout: object;
+	/** The new Bottom pane's split ratio: the Parent Pi's share. */
+	ratio: number;
+	focus: boolean;
+}): Promise<{ blockId: string; nowWaiting?: StateEntry }> {
+	const { rex, address, view, parentBlockId } = spot;
+	const old = state.bottom;
+	if (!old) {
+		const blockId = await rex.newSplit(address, {
+			anchor_id: parentBlockId, direction: "vertical", side: "after", ratio: open.ratio, focus: open.focus, layout: open.layout,
+		});
+		state.bottom = { blockId, binding: open.binding };
+		return { blockId };
+	}
+	const parentWindow = locateBlock(view, parentBlockId)?.window;
+	if (!parentWindow) throw new RexError("NOT_FOUND", `the Parent Pi's block ${parentBlockId} is not in any window`);
+	const { layerId, blockId } = await rex.newLayer(address, {
+		window_id: parentWindow.window_id, bounds: WAITING_BOUNDS, layout: open.layout, focus: false,
+	});
+	await rex.swapBlocks(address, blockId, old.blockId);
+	await rex.minimizeLayer(address, layerId);
+	state.waiting.push(old);
+	state.bottom = { blockId, binding: open.binding };
+	if (open.focus) await rex.focusBlock(address, blockId);
+	return { blockId, nowWaiting: old };
+}

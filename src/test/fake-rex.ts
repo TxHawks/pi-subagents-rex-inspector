@@ -1,5 +1,6 @@
 // A minimal in-memory Rex behind the command-runner boundary: one server, one session,
-// tabs (windows) holding tiled blocks, each block with a runner pid, and focus.
+// tabs (windows) holding tiled blocks and Floating windows (layers), each block with a
+// runner pid, and focus.
 // It answers only the `rex` calls the plugin makes, and refuses any call without
 // `--autostart=false --timeout 3s` or addressed to a session it can't resolve.
 import type { CommandResult, Runner } from "../rex/client.ts";
@@ -21,11 +22,19 @@ interface FakeBlock {
 	pid: number;
 }
 
+interface FakeLayer {
+	id: string;
+	kind: "tiled" | "floating";
+	bounds: number[];
+	minimized: boolean;
+	layout: LayoutNode;
+}
+
 interface FakeWindow {
 	id: string;
 	label: string;
-	layerId: string;
-	layout: LayoutNode;
+	/** The tiled layer first, then Floating windows back to front. */
+	layers: FakeLayer[];
 	focused: string;
 }
 
@@ -54,25 +63,76 @@ export function createFakeRex() {
 	const blocks = new Map<string, FakeBlock>([
 		[PARENT_BLOCK, { id: PARENT_BLOCK, label: "pi", command: ["pi"], keepOpen: false, pid: 1000 }],
 	]);
-	const windows: FakeWindow[] = [{
-		id: id("window"), label: "pi", layerId: id("layer"), layout: { block_id: PARENT_BLOCK }, focused: PARENT_BLOCK,
-	}];
+	const tiledLayer = (layout: LayoutNode): FakeLayer => ({ id: id("layer"), kind: "tiled", bounds: [0, 0, 1, 1], minimized: false, layout });
+	const windows: FakeWindow[] = [{ id: id("window"), label: "pi", layers: [tiledLayer({ block_id: PARENT_BLOCK })], focused: PARENT_BLOCK }];
 	let activeWindow = windows[0]!.id;
 
-	const windowOf = (blockId: string) => windows.find((window) => leaves(window.layout).includes(blockId));
+	const locate = (blockId: string) => {
+		for (const window of windows) {
+			const layer = window.layers.find((candidate) => leaves(candidate.layout).includes(blockId));
+			if (layer) return { window, layer };
+		}
+		return undefined;
+	};
+	const windowOf = (blockId: string) => locate(blockId)?.window;
+	const notFound = (blockId: string) => fail(3, `block ${blockId} not found in any window (status=404 code=not_found)`);
+
+	const newBlock = (layout: Record<string, any>): FakeBlock => {
+		const { label, options } = layout.block;
+		const block: FakeBlock = {
+			id: id("block"), label, command: options.command, cwd: options.cwd,
+			keepOpen: options.exit?.on_completion === false, pid: 4000 + nextId,
+		};
+		blocks.set(block.id, block);
+		return block;
+	};
+
+	/** Moves focus off blocks that can't take it: gone, or in a minimized Floating window. */
+	const refocus = (window: FakeWindow) => {
+		const spot = locate(window.focused);
+		if (spot?.window !== window || spot.layer.minimized) window.focused = leaves(window.layers[0]!.layout)[0]!;
+	};
+
+	/** Takes a block out of its layer. A Floating window left empty goes away, and so does a tab left empty. */
+	const detach = (blockId: string) => {
+		const spot = locate(blockId);
+		if (!spot) return false;
+		const { window, layer } = spot;
+		const layout = without(layer.layout, blockId);
+		if (layout) layer.layout = layout;
+		else if (layer.kind === "floating") window.layers.splice(window.layers.indexOf(layer), 1);
+		else windows.splice(windows.indexOf(window), 1);
+		if (windows.includes(window)) refocus(window);
+		return true;
+	};
 
 	const closeBlock = (blockId: string) => {
-		const window = windowOf(blockId);
-		if (!window) return false;
+		if (!detach(blockId)) return false;
 		blocks.delete(blockId);
-		const layout = without(window.layout, blockId);
-		if (!layout) windows.splice(windows.indexOf(window), 1);
-		else {
-			window.layout = layout;
-			if (window.focused === blockId) window.focused = leaves(layout)[0]!;
-		}
 		revision++;
 		return true;
+	};
+
+	/** Puts `blockId` beside `anchorId`, splitting the anchor's pane. */
+	const insertBeside = (anchorId: string, blockId: string, params: Record<string, any>, splitId: string) => {
+		const layer = locate(anchorId)!.layer;
+		const insert = (node: LayoutNode): LayoutNode => {
+			if ("block_id" in node) {
+				if (node.block_id !== anchorId) return node;
+				const created = { block_id: blockId };
+				const [before, after] = params.side === "after" ? [node, created] : [created, node];
+				return { split: { split_id: splitId, direction: params.direction, ratio: params.ratio, before, after } };
+			}
+			return { split: { ...node.split, before: insert(node.split.before), after: insert(node.split.after) } };
+		};
+		layer.layout = insert(layer.layout);
+	};
+
+	const focusBlock = (blockId: string) => {
+		const spot = locate(blockId)!;
+		spot.layer.minimized = false;
+		spot.window.focused = blockId;
+		activeWindow = spot.window.id;
 	};
 
 	// The shape of a recorded Rex 1.0.2-preview.1 `session.view`, without rects and host fields.
@@ -85,59 +145,78 @@ export function createFakeRex() {
 			window_id: window.id,
 			label: window.label,
 			focused_block_id: window.focused,
-			layers: [{
-				layer_id: window.layerId,
-				kind: "tiled",
-				bounds: [0, 0, 1, 1],
-				layout: window.layout,
-				blocks: leaves(window.layout).map((blockId) => ({
+			layers: window.layers.map((layer) => ({
+				layer_id: layer.id,
+				kind: layer.kind,
+				...(layer.minimized ? { state: "minimized" } : {}),
+				bounds: layer.bounds,
+				layout: layer.layout,
+				blocks: leaves(layer.layout).map((blockId) => ({
 					block_id: blockId, label: blocks.get(blockId)!.label, flavor: "com.superlogical.terminal.shell",
 				})),
-			}],
+			})),
 		})),
 	});
 
-	const newSplit = (params: Record<string, any>) => {
-		const window = windowOf(params.anchor_id);
-		if (!window) return fail(3, `block ${params.anchor_id} not found in any window (status=404 code=not_found)`);
-		const { label, options } = params.layout.block;
-		const block: FakeBlock = {
-			id: id("block"), label, command: options.command, cwd: options.cwd,
-			keepOpen: options.exit?.on_completion === false, pid: 4000 + nextId,
-		};
-		blocks.set(block.id, block);
-		const splitId = id("split");
-		const replace = (node: LayoutNode): LayoutNode => {
-			if ("block_id" in node) {
-				if (node.block_id !== params.anchor_id) return node;
-				const created = { block_id: block.id };
-				const [before, after] = params.side === "after" ? [node, created] : [created, node];
-				return { split: { split_id: splitId, direction: params.direction, ratio: params.ratio, before, after } };
-			}
-			return { split: { ...node.split, before: replace(node.split.before), after: replace(node.split.after) } };
-		};
-		window.layout = replace(window.layout);
-		if (params.focus === true) {
-			window.focused = block.id;
-			activeWindow = window.id;
-		}
-		revision++;
-		return ok({ anchor_id: params.anchor_id, block_ids: [block.id], split_ids: [splitId], revision });
-	};
-
-	const focusBlock = (params: Record<string, any>) => {
-		const window = windowOf(params.block_id);
-		if (!window) return fail(3, `block ${params.block_id} not found in any window (status=404 code=not_found)`);
-		window.focused = params.block_id;
-		activeWindow = window.id;
-		revision++;
-		return ok({ revision });
-	};
-
-	const api = (method: string, params: Record<string, any>) => {
+	const api = (method: string, params: Record<string, any>): CommandResult => {
 		if (method === "session.view") return ok(view());
-		if (method === "session.new_split") return newSplit(params);
-		if (method === "session.focus_block") return focusBlock(params);
+		if (method === "session.new_split") {
+			if (!locate(params.anchor_id)) return notFound(params.anchor_id);
+			const block = newBlock(params.layout);
+			const splitId = id("split");
+			insertBeside(params.anchor_id, block.id, params, splitId);
+			if (params.focus === true) focusBlock(block.id);
+			revision++;
+			return ok({ anchor_id: params.anchor_id, block_ids: [block.id], split_ids: [splitId], revision });
+		}
+		if (method === "session.new_layer") {
+			const window = windows.find((candidate) => candidate.id === params.window_id);
+			if (!window) return fail(3, `window ${params.window_id} not found (status=404 code=not_found)`);
+			const block = newBlock(params.layout);
+			const layer: FakeLayer = { id: id("layer"), kind: "floating", bounds: params.bounds, minimized: false, layout: { block_id: block.id } };
+			window.layers.push(layer);
+			if (params.focus === true) focusBlock(block.id);
+			revision++;
+			return ok({ layer_id: layer.id, block_ids: [block.id], revision });
+		}
+		if (method === "session.swap_blocks") {
+			const first = locate(params.block_id);
+			const second = locate(params.other_block_id);
+			if (!first) return notFound(params.block_id);
+			if (!second) return notFound(params.other_block_id);
+			const swap = (node: LayoutNode): LayoutNode => "block_id" in node
+				? { block_id: node.block_id === params.block_id ? params.other_block_id : node.block_id === params.other_block_id ? params.block_id : node.block_id }
+				: { split: { ...node.split, before: swap(node.split.before), after: swap(node.split.after) } };
+			first.layer.layout = swap(first.layer.layout);
+			if (second.layer !== first.layer) second.layer.layout = swap(second.layer.layout);
+			refocus(first.window);
+			refocus(second.window);
+			revision++;
+			return ok({ revision });
+		}
+		if (method === "session.set_layer_state") {
+			const window = windows.find((candidate) => candidate.layers.some((layer) => layer.id === params.layer_id));
+			const layer = window?.layers.find((candidate) => candidate.id === params.layer_id);
+			if (!window || !layer) return fail(3, `layer ${params.layer_id} not found (status=404 code=not_found)`);
+			layer.minimized = params.state === "minimized";
+			refocus(window);
+			revision++;
+			return ok({ revision });
+		}
+		if (method === "session.move_block") {
+			if (!locate(params.block_id)) return notFound(params.block_id);
+			if (!locate(params.anchor_block_id)) return notFound(params.anchor_block_id);
+			detach(params.block_id);
+			insertBeside(params.anchor_block_id, params.block_id, params, id("split"));
+			revision++;
+			return ok({ revision });
+		}
+		if (method === "session.focus_block") {
+			if (!locate(params.block_id)) return notFound(params.block_id);
+			focusBlock(params.block_id);
+			revision++;
+			return ok({ revision });
+		}
 		throw new Error(`The fake Rex does not implement ${method}`);
 	};
 
@@ -180,13 +259,22 @@ export function createFakeRex() {
 	const describe = (node: LayoutNode): PaneView => "block_id" in node
 		? blocks.get(node.block_id)!.label
 		: { direction: node.split.direction, ratio: node.split.ratio, before: describe(node.split.before), after: describe(node.split.after) };
+	const existing = (blockId: string) => {
+		if (!locate(blockId)) throw new Error(`The fake Rex has no block ${blockId}`);
+		return blockId;
+	};
 
 	return {
 		runner,
 		/** The panes of the Parent Pi's tab, by block label. */
 		parentTab(): PaneView | undefined {
 			const window = windowOf(PARENT_BLOCK);
-			return window && describe(window.layout);
+			return window && describe(window.layers[0]!.layout);
+		},
+		/** The Floating windows over the Parent Pi's tab, back to front, by block label. */
+		floatingWindows(): { pane: PaneView; minimized: boolean; bounds: number[] }[] {
+			return (windowOf(PARENT_BLOCK)?.layers ?? []).filter((layer) => layer.kind === "floating")
+				.map((layer) => ({ pane: describe(layer.layout), minimized: layer.minimized, bounds: layer.bounds }));
 		},
 		/** The label of the block that receives typing: the active tab's focused block. */
 		focused(): string | undefined {
@@ -202,6 +290,17 @@ export function createFakeRex() {
 		/** The user closes a block. */
 		closeBlock(blockId: string) {
 			if (!closeBlock(blockId)) throw new Error(`The fake Rex has no block ${blockId}`);
+		},
+		/** The user focuses a block, which restores its minimized Floating window. */
+		focusBlock(blockId: string) {
+			focusBlock(existing(blockId));
+			revision++;
+		},
+		/** The user moves a block with Rex's Move Pane to New Tab. */
+		moveToNewTab(blockId: string) {
+			detach(existing(blockId));
+			windows.push({ id: id("window"), label: "", layers: [tiledLayer({ block_id: blockId })], focused: blockId });
+			revision++;
 		},
 	};
 }
