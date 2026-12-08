@@ -1,8 +1,8 @@
 # pi-subagents-rex-inspector
 
-Forked from [pi-rex-panes](https://github.com/remy90/pi-rex-panes) by remy90; maintained by TxHawks.
+Forked from [pi-rex-panes](https://github.com/remy90/pi-rex-panes) by remy90.
 
-A Pi package that registers a `rex` inspector plugin with pi-subagents, so pi-subagents' inspectors for background runs open in Rex.
+A Pi package that registers a `rex` inspector plugin with pi-subagents.
 
 ## Requirements
 
@@ -19,6 +19,47 @@ pi install npm:pi-subagents-rex-inspector
 
 Add `-l` to install it for the current project only. Without pi-subagents 0.90.0 or later, the package registers nothing and does nothing.
 
+## Usage
+
+1. **Start a background run.** Ask your agent to run a subagent or a workflow in the background, as usual. Nothing opens on screen.
+2. **Open its inspector.** Open `/subagents-fleet`, select the run, or one of its children, and press `Enter` or `H`. The inspector opens in a pane under your Pi that takes 40% of its height, and your cursor moves into it. You can also ask your agent to open it; it then appears without pulling you away from what you're typing.
+3. **Watch and steer.** In the inspector you can follow the run, type guidance, steer it or stop it. Go back to your Pi whenever you like; the inspector keeps running.
+4. **Open another.** A second inspector opens in the same pane, so your Pi doesn't resize. The first one is tucked away, still running, in a minimized floating window. Ask for the first one again and the two swap back.
+5. **Move on.** When a run finishes, its inspector stays open for another 60 seconds so you can read the result, then closes by itself. If you're in it at that moment, it waits until you've been away from it for 30 seconds. To close one sooner, press `Ctrl-C` or `Ctrl-D` in it, or ask your agent to close it. When the inspector under your Pi closes, the one you tucked away most recently comes back; when none are left, the pane goes away and your Pi gets its full height back.
+6. **Reload or quit.** `/reload`, `/new`, `/resume` and `/fork` leave your inspectors as they are, and your Pi carries on where it left off. Quitting Pi closes every inspector it opened.
+
+Prefer tabs? Set `placement` to `"tab"` and each inspector opens in its own tab next to your Pi's tab instead of under it. [Settings](#settings) also covers the pane's size and the 60 seconds.
+
+## Opening inspectors
+
+Inspectors can be opened in two ways:
+
+- **From an `/subagents-fleet` panel:** select a background run or one of its children and press `Enter` or `H`, which will open and focus the inspector.
+- **From the `subagent` tool:** an agent can call `inspector.open`:
+
+  ```js
+  subagent({ action: "inspector.open", id: "<run id>" });
+  subagent({
+    action: "inspector.open",
+    id: "<run id>",
+    options: { index: 0, focus: true },
+  });
+  ```
+
+  Without `options.index` you get the run's **Run inspector**; with it, the **Child inspector** for that zero-based child. The inspector opens in the background unless you pass `focus: true`.
+
+- **`inspector.status` and `inspector.close`** take the same `id` and `options.index`. Closing an inspector never stops its run.
+- **Asking again** for an inspector that's already open reuses it; [Placement](#placement) says where it then shows.
+- **Results.** Every `open`, `status` and `close` result says where the inspector is, in words like `in the Bottom pane` or `in tab "<label>"`, and reports any Rex problem. The plugin shows no notices of its own, apart from one warning about invalid settings.
+- **Outside Rex** this plugin doesn't offer to open inspectors. `inspector.status` and `inspector.close` still work as long as `rex` can be found, and otherwise return a `REX_UNAVAILABLE` error.
+
+### Control by multiple Pi instances
+
+- **Any Pi can report on or close any inspector,** including one another Pi opened, through `inspector.status` and `inspector.close`, also from a Pi outside Rex.
+- **Asking for another Pi's inspector** leaves it where it is: in that Pi's Bottom pane, Waiting or in a tab. With focus requested, it's focused there. Results say `another Pi's` for its spots, and name the Rex session or server when it's not yours.
+- **Closing another Pi's Bottom pane inspector** swaps that Pi's previous inspector back.
+- **If another Pi's inspector has exited, was closed, or no longer runs,** asking for it opens a fresh one under your own Placement.
+
 ## Placement
 
 The `placement` setting decides where a new inspector opens, for Run inspectors and Child inspectors alike. It applies only to inspectors opened after it changes; existing ones stay where they are.
@@ -27,7 +68,7 @@ The `placement` setting decides where a new inspector opens, for Run inspectors 
 
 - The first inspector opens in the **Bottom pane**, a single pane under your Pi's pane that takes `bottomPanePercent` (40%) of its height.
 - Each later inspector swaps into the Bottom pane, so your Pi's pane never resizes.
-- Asking for an inspector that's already open focuses it where it is if you asked for focus, and otherwise leaves it alone. One you moved elsewhere, for example with Rex's *Move Pane to New Tab*, is never pulled back.
+- Asking for an inspector that's already open focuses it where it is if you asked for focus, and otherwise leaves it alone. One you moved elsewhere, for example with Rex's _Move Pane to New Tab_, is never pulled back.
 
 ### Waiting inspectors
 
@@ -57,13 +98,6 @@ The `placement` setting decides where a new inspector opens, for Run inspectors 
 - Only the Pi in the pane that opened an inspector closes it, after its Linger or on quit. Other Pis never do, and neither do runner children, though they run inside that pane.
 - **Orphans,** inspectors whose Pi's pane is gone, are never closed automatically. Close them by hand or with `inspector.close` from any Pi.
 
-## Several Pis
-
-- **Any Pi can report on or close any inspector,** including one another Pi opened, through `inspector.status` and `inspector.close`. That works from a Pi outside Rex too, as long as `rex` can be found.
-- **Asking for another Pi's inspector** leaves it where it is: in that Pi's Bottom pane, Waiting or in a tab. With focus requested, it's focused there. Results say `another Pi's` for its spots, and name the Rex session or server when it's not yours.
-- **Closing another Pi's Bottom pane inspector** swaps that Pi's previous inspector back, as it would for that Pi.
-- **If another Pi's inspector has exited, was closed, or no longer runs,** asking for it opens a fresh one under your own Placement.
-
 ## Settings
 
 Put the options under `piSubagentsRexInspector` in your user `settings.json` or in a project's `.pi/settings.json`:
@@ -78,17 +112,22 @@ Put the options under `piSubagentsRexInspector` in your user `settings.json` or 
 }
 ```
 
-| Key | Env var | Default | Valid values |
-| --- | --- | --- | --- |
-| `placement` | `PI_SUBAGENTS_REX_INSPECTOR_PLACEMENT` | `"bottom-pane"` | `"bottom-pane"` or `"tab"` |
-| `bottomPanePercent` | `PI_SUBAGENTS_REX_INSPECTOR_BOTTOM_PANE_PERCENT` | `40` | a whole number from 10 to 90 |
-| `lingerSeconds` | `PI_SUBAGENTS_REX_INSPECTOR_LINGER_SECONDS` | `60` | whole seconds from 0, or `"never"` |
+| Key                 | Env var                                          | Default         | Valid values                       |
+| ------------------- | ------------------------------------------------ | --------------- | ---------------------------------- |
+| `placement`         | `PI_SUBAGENTS_REX_INSPECTOR_PLACEMENT`           | `"bottom-pane"` | `"bottom-pane"` or `"tab"`         |
+| `bottomPanePercent` | `PI_SUBAGENTS_REX_INSPECTOR_BOTTOM_PANE_PERCENT` | `40`            | a whole number from 10 to 90       |
+| `lingerSeconds`     | `PI_SUBAGENTS_REX_INSPECTOR_LINGER_SECONDS`      | `60`            | whole seconds from 0, or `"never"` |
 
 - **Precedence:** the env var, then the settings value, then the default. A project's settings override the user's key by key, and an untrusted project's settings are ignored.
 - **Env values** are the setting's value written as text, such as `tab`, `40` or `never`. They're trimmed, an empty value counts as unset, and matching is case-sensitive.
 - **Invalid values** fall back to the next source. An interactive Pi inside Rex shows one warning per session listing every invalid value or unknown key, and the value used instead.
 - **Edits** to a `settings.json` apply after `/reload`, `/new`, `/resume`, `/fork` or a restart. Env vars are fixed for the Pi process.
-- **Migrating from pi-rex-panes:** `rexPanes.*` settings and `PI_REX_PANES_*` env vars are no longer read.
+
+## Limitations
+
+- **tmux and Herdr inside Rex win.** pi-subagents tries its built-in inspector plugins first, so a Pi running in tmux (`TMUX` set) or in a Herdr pane (`HERDR_ENV=1` with `HERDR_PANE_ID`) inside a Rex pane opens inspectors through tmux or Herdr, not Rex.
+- **No extra Fleet keys.** Fleet binds only Enter and `H`, and extensions can't add keys, so there's no Fleet key to close one inspector, close them all, or open or move one to a tab. Use `inspector.close`, the `placement` setting, or Rex itself.
+- **No status display.** The plugin adds no run status, such as a count of runs or agent names, to Rex. Rex already shows the status pi-subagents reports, but per tab, not per run.
 
 ## Development
 
