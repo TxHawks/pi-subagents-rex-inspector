@@ -19,7 +19,7 @@ test("the first inspector opens in a new Bottom pane under Pi's pane, leaving fo
 	expect(h.rex.block(label)).toEqual({ cwd: join(h.root, "project"), keepOpen: true });
 	expect(result.isError).toBeUndefined();
 	expect(text(result)).toBe(
-		`Opened read-only Rex inspector ${blockId} for async run run-0001 in the Bottom pane. Closing it does not stop the run.\n`
+		`Opened Rex inspector ${blockId} for async run run-0001 in the Bottom pane. Closing it does not stop the run.\n`
 		+ "Controls inside the inspector: steer <message>, status.",
 	);
 	const bindingPath = bindingOf(context.target.asyncDir);
@@ -49,13 +49,28 @@ test("a child inspector asked for with focus opens focused, with its own label a
 	const label = "pi-inspector-run-0001-child-2";
 	expect(h.rex.focused()).toBe(label);
 	expect(text(result)).toBe(
-		`Opened read-only Rex inspector ${h.rex.blockId(label)} for async run run-0001 child 2 in the Bottom pane. `
+		`Opened Rex inspector ${h.rex.blockId(label)} for async run run-0001 child 2 in the Bottom pane. `
 		+ "Closing it does not stop the run.\nControls inside the inspector: type guidance, steer <message>, stop, status.",
 	);
 	expect(readJson(bindingOf(context.target.asyncDir, 2))).toMatchObject({
 		childIndex: 2,
 		lastFocusedAt: "2026-12-07T12:00:00.000Z",
 	});
+});
+
+test.each([
+	["allows stop opens with stop", true, "Opened Rex inspector", "stop, status"],
+	["allows neither steer nor stop opens read-only, with only status", false, "Opened read-only Rex inspector", "status"],
+])("a Child inspector whose launch doesn't allow steer offers no typed guidance; one that %s", async (_case, stop, opened, controls) => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context({ index: 1 });
+	const result = await h.plugin().open(context, h.launch(context, { steer: false, stop }), {});
+
+	expect(text(result)).toBe(
+		`${opened} ${h.rex.blockId("pi-inspector-run-0001-child-1")} for async run run-0001 child 1 in the Bottom pane. `
+		+ `Closing it does not stop the run.\nControls inside the inspector: ${controls}.`,
+	);
 });
 
 test.each([

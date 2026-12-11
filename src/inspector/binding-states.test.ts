@@ -21,7 +21,7 @@ test("a pane Rex restarted with a shell is reported stale, left open, and a fres
 	const result = await h.plugin().open(run, h.launch(run), {});
 	const freshBlock = readJson(bindingOf(run.target.asyncDir)).blockId;
 	expect(freshBlock).not.toBe(staleBlock);
-	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
+	expect(text(result)).toStartWith(`Opened Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
 		+ "The old pane no longer ran the inspector and was left open. Closing it does not stop the run.\n");
 	expect(h.rex.parentTab()).toEqual({
 		direction: "vertical", ratio: 0.6, before: { direction: "vertical", ratio: 0.6, before: "pi", after: RUN }, after: RUN,
@@ -83,7 +83,7 @@ test("an inspector that exited in the Bottom pane is reported, then replaced in 
 	const result = await h.plugin().open(run, h.launch(run), {});
 	const freshBlock = h.rex.blockId(RUN);
 	expect(freshBlock).not.toBe(exitedBlock);
-	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
+	expect(text(result)).toStartWith(`Opened Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
 		+ "Replaced an inspector that had exited. Closing it does not stop the run.\n");
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
 	expect(h.rex.floatingWindows()).toEqual([]);
@@ -105,7 +105,7 @@ test("an inspector that exited while waiting is closed, and a fresh one opens in
 	const result = await h.plugin().open(run, h.launch(run), {});
 	const freshBlock = h.rex.blockId(RUN);
 	expect(freshBlock).not.toBe(exitedBlock);
-	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
+	expect(text(result)).toStartWith(`Opened Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
 		+ "Child inspector run-0001 child 0 is now waiting in a minimized Floating window. Replaced an inspector that had exited. ");
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
 	expect(h.rex.floatingWindows()).toMatchObject([{ pane: CHILD_0, minimized: true }]);
@@ -127,7 +127,7 @@ test("asking for an inspector the user closed opens a fresh one in its place", a
 	const result = await h.plugin().open(run, h.launch(run), {});
 	const freshBlock = h.rex.blockId(RUN);
 	expect(freshBlock).not.toBe(goneBlock);
-	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. Closing it does not stop the run.\n`);
+	expect(text(result)).toStartWith(`Opened Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. Closing it does not stop the run.\n`);
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
 	expect(readJson(bindingOf(run.target.asyncDir)).blockId).toBe(freshBlock);
 	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: freshBlock, binding: bindingOf(run.target.asyncDir) }, waiting: [], others: [] });
