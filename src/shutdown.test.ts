@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import type { CommandResult, Runner } from "./rex/client.ts";
 import { createFakeRex, type FakeRex } from "./test/fake-rex.ts";
-import { bindingOf, CHILD_0, CHILD_1, createHarness, RUN, useTempRoots } from "./test/harness.ts";
+import { bindingOf, CHILD_0, CHILD_1, createHarness, readJson, RUN, useTempRoots } from "./test/harness.ts";
 
 const tempRoot = useTempRoots();
 
@@ -86,6 +86,30 @@ test("quitting Pi checks its inspectors all at once, then closes them all at onc
 	expect(rex.made()).toHaveLength(6);
 	for (const label of [RUN, CHILD_0, CHILD_1]) expect(() => h.rex.blockId(label)).toThrow();
 	for (const binding of bindings) expect(existsSync(binding)).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
+});
+
+test("quitting Pi keeps a binding that another Pi pointed at its own inspector while the close was in flight", async () => {
+	const fakeRex = createFakeRex();
+	const rex = holdingRex(fakeRex);
+	const h = createHarness(tempRoot, { rex: fakeRex, runner: rex.runner });
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const binding = bindingOf(run.target.asyncDir);
+	const anotherBlock = "block:0190a0b1-0000-7000-8000-0000000000ff";
+	rex.hold();
+
+	const quitting = h.shutdownSession("quit");
+	await h.advance(0);
+	rex.answer(1);
+	await h.advance(0);
+	expect(rex.made()).toEqual(["process", "close"]);
+	writeFileSync(binding, JSON.stringify({ ...readJson(binding), blockId: anotherBlock }));
+	rex.answer(1);
+	await quitting;
+	expect(() => h.rex.blockId(RUN)).toThrow();
+	expect(readJson(binding).blockId).toBe(anotherBlock);
 	expect(existsSync(h.stateFile)).toBe(false);
 });
 
