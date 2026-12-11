@@ -85,6 +85,16 @@ const inspectorLayout = (ctx: InspectorContext, launch: InspectorLaunch): BlockL
 	} },
 });
 
+/** A tab's name as results quote it: its label, or `Window` and its id's first 8 characters. */
+const quotedTabName = (window: ViewWindow) =>
+	`"${window.label || `Window ${window.window_id.replace(/^window:/, "").slice(0, 8)}`}"`;
+
+/**
+ * What a result says of focusing an inspector outside the caller's tab: the Rex app doesn't
+ * follow focus to another tab or session, so the user may still be looking at their own.
+ */
+const askedRexToFocus = (quotedTab: string) => `asked Rex to focus it in tab ${quotedTab} (the Rex app may stay on the current tab)`;
+
 /** The controls the inspector runner accepts. Plain guidance is a steer, so it needs `allowSteer` too. */
 function controls(target: Target, launch: InspectorLaunch): string {
 	const names = [
@@ -219,17 +229,26 @@ export function createInspector(deps: InspectorDeps): Inspector {
 	/**
 	 * Where the inspector is now, read live from Rex, as the caller sees it: another Parent
 	 * Pi's spots read "another Pi's", and a session or server other than the caller's is named.
+	 * Also its tab's quoted name, when that isn't the tab of the caller's pane.
 	 */
-	const describeWhere = async (rex: RexClient, binding: InspectorBinding, caller: Caller): Promise<string> => {
+	const locateForCaller = async (rex: RexClient, binding: InspectorBinding, caller: Caller): Promise<{ where: string; otherTab?: string }> => {
 		const view = await rex.view({ server: binding.server, session: binding.blockId });
 		const spot = locateBlock(view, binding.blockId);
 		if (!spot) throw new RexError("NOT_FOUND", `block ${binding.blockId} is not in any window`);
 		const where = spotPhrase(view, spot, binding, caller.blockId);
-		if (!caller.probe) return where;
-		if (caller.probe.server !== binding.server) return `${where} on Rex server ${binding.server}`;
-		const otherSession = caller.probe.sessionId !== undefined && view.session_id !== undefined && view.session_id !== caller.probe.sessionId;
-		return otherSession ? `${where} in Rex session "${view.label || view.session_id}"` : where;
+		const otherServer = caller.probe !== undefined && caller.probe.server !== binding.server;
+		const otherSession = !otherServer && caller.probe?.sessionId !== undefined && view.session_id !== undefined
+			&& view.session_id !== caller.probe.sessionId;
+		const callerTab = otherServer || otherSession || caller.blockId === undefined ? undefined : locateBlock(view, caller.blockId)?.window;
+		const otherTab = callerTab === spot.window ? undefined : quotedTabName(spot.window);
+		if (otherServer) return { where: `${where} on Rex server ${binding.server}`, otherTab };
+		if (otherSession) return { where: `${where} in Rex session "${view.label || view.session_id}"`, otherTab };
+		return { where, otherTab };
 	};
+
+	/** Where the inspector is now, as the caller sees it: see `locateForCaller`. */
+	const describeWhere = async (rex: RexClient, binding: InspectorBinding, caller: Caller): Promise<string> =>
+		(await locateForCaller(rex, binding, caller)).where;
 
 	/**
 	 * Where the inspector's block is, relative to its Parent Pi: see `describeWhere`. Every
@@ -237,8 +256,8 @@ export function createInspector(deps: InspectorDeps): Inspector {
 	 */
 	const spotPhrase = (view: SessionView, spot: { window: ViewWindow; layer: ViewLayer }, binding: InspectorBinding, callerBlockId: string | undefined): string => {
 		const own = binding.parentBlockId === callerBlockId;
-		const quotedTabName = `"${spot.window.label || `Window ${spot.window.window_id.replace(/^window:/, "").slice(0, 8)}`}"`;
-		const inTab = own ? `in tab ${quotedTabName}` : `in another Pi's tab ${quotedTabName}`;
+		const tab = quotedTabName(spot.window);
+		const inTab = own ? `in tab ${tab}` : `in another Pi's tab ${tab}`;
 		if (spot.window !== locateBlock(view, binding.parentBlockId)?.window) return inTab;
 		if (spot.layer.kind !== "tiled") {
 			const window = own ? "a" : "another Pi's";
@@ -280,12 +299,12 @@ export function createInspector(deps: InspectorDeps): Inspector {
 					});
 					if (focus) await rex.focusBlock(address, existing.blockId);
 					writeBinding(path, { ...existing, lastRequestedAt: requestedAt, ...(focus ? { lastFocusedAt: requestedAt } : {}) });
-					const focused = focus ? "; focused it" : "";
 					if (swapped) {
-						return result(`Rex inspector ${existing.blockId} for ${targetName(target)} was waiting; swapped it back into the Bottom pane${focused}.`
+						return result(`Rex inspector ${existing.blockId} for ${targetName(target)} was waiting; swapped it back into the Bottom pane${focus ? "; focused it" : ""}.`
 							+ (swapped.nowWaiting ? ` ${inspectorName(swapped.nowWaiting)} is now waiting.` : ""));
 					}
-					const where = await describeWhere(rex, existing, { blockId: parent, probe });
+					const { where, otherTab } = await locateForCaller(rex, existing, { blockId: parent, probe });
+					const focused = !focus ? "" : otherTab === undefined ? "; focused it" : `; ${askedRexToFocus(otherTab)}`;
 					const staysThere = existing.parentBlockId === parent ? "" : "; it stays there";
 					return result(`Rex inspector ${existing.blockId} for ${targetName(target)} is already open, ${where}${focused}${staysThere}.`);
 				}
@@ -335,7 +354,9 @@ export function createInspector(deps: InspectorDeps): Inspector {
 				});
 				return { ...placed, inPlace };
 			});
-			const where = inPlace || tab === undefined ? "in the Bottom pane" : `in ${focus ? "" : "background "}tab "${tab}"`;
+			// A new tab is never the caller's, so focus there is only asked of Rex.
+			const where = inPlace || tab === undefined ? "in the Bottom pane"
+				: focus ? `and ${askedRexToFocus(`"${tab}"`)}` : `in background tab "${tab}"`;
 			// Without steer or stop, the runner only shows the run: nothing typed in it can change the run.
 			const readOnly = !launch.allowSteer && !launch.allowStop ? "read-only " : "";
 			return result(`Opened ${readOnly}Rex inspector ${blockId} for ${targetName(target)} ${where}. `
