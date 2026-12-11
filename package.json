@@ -2,7 +2,17 @@
   "name": "pi-subagents-rex-inspector",
   "version": "0.1.0",
   "description": "A pi-subagents inspector plugin that opens inspectors for background runs in Rex.",
-  "type": "module",
+  "keywords": [
+    "inspector",
+    "pi",
+    "pi-package",
+    "pi-subagents",
+    "rex"
+  ],
+  "homepage": "https://github.com/TxHawks/pi-subagents-rex-inspector#readme",
+  "bugs": {
+    "url": "https://github.com/TxHawks/pi-subagents-rex-inspector/issues"
+  },
   "license": "MIT",
   "author": "TxHawks",
   "contributors": [
@@ -12,17 +22,6 @@
     "type": "git",
     "url": "git+https://github.com/TxHawks/pi-subagents-rex-inspector.git"
   },
-  "homepage": "https://github.com/TxHawks/pi-subagents-rex-inspector#readme",
-  "bugs": {
-    "url": "https://github.com/TxHawks/pi-subagents-rex-inspector/issues"
-  },
-  "keywords": [
-    "pi-package",
-    "pi",
-    "pi-subagents",
-    "rex",
-    "inspector"
-  ],
   "files": [
     "src",
     "!src/**/*.test.ts",
@@ -31,22 +30,23 @@
     "CHANGELOG.md",
     "LICENSE"
   ],
-  "pi": {
-    "extensions": [
-      "./src/index.ts"
-    ]
-  },
+  "type": "module",
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
-  "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*"
-  },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-agent-core": "1.9.0",
     "@types/bun": "1.3.14",
     "pi-subagents": "0.90.0",
     "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
   }
 }
