@@ -51,6 +51,7 @@ Inspectors can be opened in two ways:
 - **`inspector.status` and `inspector.close`** take the same `id` and `options.index`. Closing an inspector never stops its run.
 - **Asking again** for an inspector that's already open reuses it; [Placement](#placement) says where it then shows.
 - **Results.** Every `open`, `status` and `close` result says where the inspector is, in words like `in the Bottom pane` or `in tab "<label>"`, and reports any Rex problem. The plugin shows no notices of its own, apart from one warning about invalid settings.
+- **Controls.** Opening a new inspector lists the controls inside it. Steering, typed guidance included, needs pi-subagents' `authorityPolicy.steerRun` to be `"auto"`, and `stop` needs `stopRun` to be `"auto"`. With neither, the result says the inspector is read-only, and `status` is its only control.
 - **Outside Rex** this plugin doesn't offer to open inspectors. `inspector.status` and `inspector.close` still work as long as `rex` can be found, and otherwise return a `REX_UNAVAILABLE` error.
 
 ### Control by multiple Pi instances
