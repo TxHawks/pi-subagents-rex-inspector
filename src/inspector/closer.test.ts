@@ -198,7 +198,8 @@ test("a crashed inspector stays open for its Linger, counted from when the crash
 	const run = h.context();
 	await h.plugin().open(run, h.launch(run), {});
 
-	h.rex.exitRunner(h.rex.blockId(RUN), 1);
+	// `kill -9` on the runner: a signal, but not Ctrl-C's.
+	h.rex.exitRunner(h.rex.blockId(RUN), -1, "signal: killed");
 	// The first check, 2 s on, notices.
 	await h.advance(61_000);
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });

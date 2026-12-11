@@ -51,9 +51,12 @@ function readTargetFinish(binding: InspectorBinding): TargetFinish {
 	return { state: "finished", finishedAt: endedAt ?? timeOf(status.lastUpdate) };
 }
 
-/** Whether the user left the inspector runner: Ctrl-D exits it with 0, and Ctrl-C kills it (-1, with a `signal:` error). */
+/**
+ * Whether the user left the inspector runner: Ctrl-D exits it with 0, and Ctrl-C kills it with
+ * SIGINT (-1, `signal: interrupt`). Any other exit, other signals included, is a crash.
+ */
 const leftByUser = (exit: { exitCode: number; error?: string }) =>
-	exit.exitCode === 0 || (exit.exitCode === -1 && exit.error?.startsWith("signal:") === true);
+	exit.exitCode === 0 || (exit.exitCode === -1 && exit.error === "signal: interrupt");
 
 export interface CloserDeps {
 	clock: Clock;

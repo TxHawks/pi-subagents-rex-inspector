@@ -73,10 +73,14 @@ function targetKey(target: Pick<Target, "asyncDir" | "index">): string {
 const blockLabel = (target: Target) =>
 	`${INSPECTOR_BLOCK_LABEL_PREFIX}${target.runId}${target.index === undefined ? "" : `-child-${target.index}`}`;
 
-/** The block layout every inspector opens with: pi-subagents' inspector runner, kept open after it exits. */
+/**
+ * The block layout every inspector opens with: pi-subagents' inspector runner, kept open after it
+ * exits. Without `login: false`, Rex starts it through `/usr/bin/login`, which exits 0 whatever
+ * the runner did, so a crash would look like Ctrl-D, and the block's pid would be `login`'s.
+ */
 const inspectorLayout = (ctx: InspectorContext, launch: InspectorLaunch): BlockLayout => ({
 	block: { flavor: "com.superlogical.terminal.shell", label: blockLabel(ctx.target), options: {
-		shell: "none", command: [launch.executable, ...launch.argv], cwd: ctx.target.status.cwd ?? ctx.cwd,
+		shell: "none", login: false, command: [launch.executable, ...launch.argv], cwd: ctx.target.status.cwd ?? ctx.cwd,
 		exit: { on_completion: false },
 	} },
 });

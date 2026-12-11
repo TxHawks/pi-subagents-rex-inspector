@@ -19,6 +19,8 @@ interface FakeBlock {
 	label: string;
 	cwd?: string;
 	keepOpen: boolean;
+	/** Whether Rex starts its program through `/usr/bin/login`, as it does unless asked for `login: false`. */
+	login: boolean;
 	pid: number;
 	/** How its program exited, once it has; the block stays open (keep-open). */
 	lastExit?: { exit_code: number; error?: string };
@@ -64,7 +66,7 @@ export function createFakeRex() {
 	let revision = 1;
 	const id = (kind: string) => `${kind}:0190a0b1-0000-7000-8000-${String(++nextId).padStart(12, "0")}`;
 	const blocks = new Map<string, FakeBlock>([
-		[PARENT_BLOCK, { id: PARENT_BLOCK, label: "pi", keepOpen: false, pid: 1000 }],
+		[PARENT_BLOCK, { id: PARENT_BLOCK, label: "pi", keepOpen: false, login: true, pid: 1000 }],
 	]);
 	const tiledLayer = (layout: LayoutNode): FakeLayer => ({ id: id("layer"), kind: "tiled", bounds: [0, 0, 1, 1], minimized: false, layout });
 	const windows: FakeWindow[] = [{ id: id("window"), session: SESSION, label: "pi", layers: [tiledLayer({ block_id: PARENT_BLOCK })], focused: PARENT_BLOCK }];
@@ -86,7 +88,7 @@ export function createFakeRex() {
 		const { label, options } = layout.block;
 		const block: FakeBlock = {
 			id: id("block"), label, cwd: options.cwd,
-			keepOpen: options.exit?.on_completion === false, pid: 4000 + nextId,
+			keepOpen: options.exit?.on_completion === false, login: options.login !== false, pid: 4000 + nextId,
 		};
 		blocks.set(block.id, block);
 		return block;
@@ -344,10 +346,12 @@ export function createFakeRex() {
 		},
 		/**
 		 * A block's program exits with `exitCode`, and the block stays open. A program killed by a
-		 * signal, as by Ctrl-C, exits with -1 and an `error` such as `signal: interrupt`.
+		 * signal, as by Ctrl-C, exits with -1 and an `error` such as `signal: interrupt`. Under
+		 * `/usr/bin/login`, Rex sees only `login`, which exits 0 whatever its child did.
 		 */
 		exitRunner(blockId: string, exitCode: number, error?: string) {
-			blocks.get(existing(blockId))!.lastExit = { exit_code: exitCode, ...(error === undefined ? {} : { error }) };
+			const block = blocks.get(existing(blockId))!;
+			block.lastExit = block.login ? { exit_code: 0 } : { exit_code: exitCode, ...(error === undefined ? {} : { error }) };
 		},
 		/** Rex restarts a block with a shell in it: the block stays, running another program. */
 		restartWithShell(blockId: string) {
