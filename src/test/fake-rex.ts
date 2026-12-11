@@ -49,6 +49,14 @@ export type PaneView = string | { direction: string; ratio: number; before: Pane
 const ok = (data: unknown = {}): CommandResult => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 const fail = (code: number, message: string): CommandResult => ({ code, stdout: "", stderr: `Error: ${message}\n` });
 
+/** A call's kind: an API method such as `session.view`, `process`, `close` or `whoami`. */
+function callOf(args: string[]): string | undefined {
+	const [verb, ...more] = args.slice(args[3] === "-S" ? 5 : 3);
+	if (verb === "api") return more[3];
+	if (verb === "block") return more[0] === "call" ? more.at(-1) : more[0];
+	return verb;
+}
+
 function leaves(node: LayoutNode): string[] {
 	return "block_id" in node ? [node.block_id] : [...leaves(node.split.before), ...leaves(node.split.after)];
 }
@@ -71,8 +79,10 @@ export function createFakeRex() {
 	const tiledLayer = (layout: LayoutNode): FakeLayer => ({ id: id("layer"), kind: "tiled", bounds: [0, 0, 1, 1], minimized: false, layout });
 	const windows: FakeWindow[] = [{ id: id("window"), session: SESSION, label: "pi", layers: [tiledLayer({ block_id: PARENT_BLOCK })], focused: PARENT_BLOCK }];
 	let activeWindow = windows[0]!.id;
-	/** A failure for the next call of one kind (an API method, or `process`), set by `failNext`. */
+	/** A failure for the next call of one kind (see `callOf`), set by `failNext`. */
 	let nextFailure: { call: string; message: string } | undefined;
+	/** Once `hold()` is called: every call's kind, in the order made, and the answers still held back. */
+	let held: { made: string[]; waiting: (() => void)[] } | undefined;
 
 	const locate = (blockId: string) => {
 		for (const window of windows) {
@@ -245,7 +255,7 @@ export function createFakeRex() {
 		throw new Error(`The fake Rex does not implement ${method}`);
 	};
 
-	const runner: Runner = async (_binary, args) => {
+	const respond = async (args: string[]): Promise<CommandResult> => {
 		const [autostart, timeoutFlag, timeout, ...rest] = args;
 		if (autostart !== "--autostart=false" || timeoutFlag !== "--timeout" || timeout !== "3s") {
 			throw new Error(`The fake Rex needs --autostart=false --timeout 3s first: rex ${args.join(" ")}`);
@@ -259,8 +269,7 @@ export function createFakeRex() {
 		if (verb === "whoami" && more.join(" ") === "--json") {
 			return ok({ endpoint: FAKE_REX_SERVER, rex_version: "1.0.2-preview.1", api_revision: 37, session_id: SESSION.id });
 		}
-		const call = verb === "api" ? more[3] : verb === "block" && more[0] === "call" ? more.at(-1) : undefined;
-		if (nextFailure && call === nextFailure.call) {
+		if (nextFailure && callOf(args) === nextFailure.call) {
 			const { message } = nextFailure;
 			nextFailure = undefined;
 			return fail(1, message);
@@ -280,6 +289,13 @@ export function createFakeRex() {
 			return closeBlock(more[1]!) ? ok() : fail(3, `block target "${more[1]}" not found`);
 		}
 		throw new Error(`The fake Rex does not implement: rex ${args.join(" ")}`);
+	};
+
+	const runner: Runner = (_binary, args) => {
+		if (!held) return respond(args);
+		held.made.push(callOf(args) ?? args.join(" "));
+		const { waiting } = held;
+		return new Promise((resolve) => waiting.push(() => resolve(respond(args))));
 	};
 
 	const labelled = (label: string) => {
@@ -340,9 +356,19 @@ export function createFakeRex() {
 			focusBlock(existing(blockId));
 			revision++;
 		},
-		/** The next call of one kind (an API method such as `session.view`, or `process`) fails with `message`. */
+		/** The next call of one kind (an API method such as `session.view`, `process` or `close`) fails with `message`. */
 		failNext(call: string, message: string) {
 			nextFailure = { call, message };
+		},
+		/** From now on, every call waits, in the order made, until `answer` answers it. */
+		hold() {
+			held = { made: [], waiting: [] };
+		},
+		/** The kind of every call made since `hold()`, such as `process` or `session.view`, in order. */
+		heldCalls: () => [...held?.made ?? []],
+		/** Answers the next `count` held calls, oldest first. */
+		answer(count: number) {
+			for (const answer of held?.waiting.splice(0, count) ?? []) answer();
 		},
 		/**
 		 * A block's program exits with `exitCode`, and the block stays open. A program killed by a

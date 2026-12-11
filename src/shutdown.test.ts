@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { createFakeRex } from "./test/fake-rex.ts";
-import { bindingOf, CHILD_0, CHILD_1, createHarness, RUN, useTempRoots } from "./test/harness.ts";
+import { bindingOf, CHILD_0, CHILD_1, createHarness, readJson, RUN, useTempRoots } from "./test/harness.ts";
 
 const tempRoot = useTempRoots();
 
@@ -29,6 +29,61 @@ test("quitting Pi closes its inspectors in the Bottom pane, waiting and in a tab
 	expect(existsSync(h.stateFile)).toBe(false);
 	expect(other.plugin().owns(child2)).toBe(true);
 	expect(existsSync(other.stateFile)).toBe(true);
+});
+
+test("quitting Pi checks its inspectors all at once, then closes them all at once, and keeps their files until all are closed", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const [run, child0, child1] = [h.context(), h.context({ index: 0 }), h.context({ index: 1 })];
+	await h.plugin().open(run, h.launch(run), {});
+	h.rex.moveToNewTab(h.rex.blockId(RUN));
+	await h.plugin().open(child0, h.launch(child0), {});
+	await h.plugin().open(child1, h.launch(child1), {});
+	const bindings = [run, child0, child1].map((context) => bindingOf(context.target.asyncDir, context.target.index));
+	h.rex.hold();
+
+	const quitting = h.shutdownSession("quit");
+	await h.advance(0);
+	expect(h.rex.heldCalls()).toEqual(["process", "process", "process"]);
+	h.rex.answer(1);
+	await h.advance(0);
+	expect(h.rex.heldCalls()).toEqual(["process", "process", "process"]);
+	h.rex.answer(2);
+	await h.advance(0);
+	expect(h.rex.heldCalls()).toEqual(["process", "process", "process", "close", "close", "close"]);
+	h.rex.answer(2);
+	await h.advance(0);
+	for (const binding of bindings) expect(existsSync(binding)).toBe(true);
+	expect(existsSync(h.stateFile)).toBe(true);
+
+	h.rex.answer(1);
+	await quitting;
+	expect(h.rex.heldCalls()).toHaveLength(6);
+	for (const label of [RUN, CHILD_0, CHILD_1]) expect(() => h.rex.blockId(label)).toThrow();
+	for (const binding of bindings) expect(existsSync(binding)).toBe(false);
+	expect(existsSync(h.stateFile)).toBe(false);
+});
+
+test("quitting Pi keeps a binding that another Pi pointed at its own inspector while the close was in flight", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const binding = bindingOf(run.target.asyncDir);
+	const anotherBlock = "block:0190a0b1-0000-7000-8000-0000000000ff";
+	h.rex.hold();
+
+	const quitting = h.shutdownSession("quit");
+	await h.advance(0);
+	h.rex.answer(1);
+	await h.advance(0);
+	expect(h.rex.heldCalls()).toEqual(["process", "close"]);
+	writeFileSync(binding, JSON.stringify({ ...readJson(binding), blockId: anotherBlock }));
+	h.rex.answer(1);
+	await quitting;
+	expect(() => h.rex.blockId(RUN)).toThrow();
+	expect(readJson(binding).blockId).toBe(anotherBlock);
+	expect(existsSync(h.stateFile)).toBe(false);
 });
 
 test("quitting Pi leaves a stale pane open where it is and removes its binding", async () => {

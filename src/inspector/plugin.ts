@@ -103,6 +103,10 @@ export interface Inspector {
 	 * swap-back, deletes their bindings and then the state file. A Stale pane is left open,
 	 * and an inspector Rex can't check is left alone. Each inspector is addressed by its own
 	 * block, so this works after the Parent Pi's pane is gone.
+	 *
+	 * When Rex hangs up the Parent Pi's pane, it kills Pi about 0.9 s after SIGHUP, so this makes
+	 * only the Rex calls it must, each round at once: every `process` check, then every close.
+	 * Files go last, so a Pi killed sooner leaves every inspector it didn't close still bound.
 	 */
 	closeParentPiInspectors(env: NodeJS.ProcessEnv, parentBlockId: string): Promise<void>;
 	/**
@@ -377,16 +381,29 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		} catch {
 			return; // Without rex there's nothing this Pi can close.
 		}
-		await Promise.allSettled(entriesOf(readParentState(parentStatePath(parentBlockId))).map((entry) =>
-			targetQueue.run(targetKey(targetOfBindingPath(entry.binding)), async () => {
+		const entries = entriesOf(readParentState(parentStatePath(parentBlockId)));
+		await targetQueue.runAll(entries.map((entry) => targetKey(targetOfBindingPath(entry.binding))), async () => {
+			const checked = await Promise.all(entries.flatMap((entry) => {
 				const inspector = inspectorOf(entry);
-				if (!inspector) return;
-				const found = await checkBlock(rex, inspector.block);
-				if (found.state === "alive" || found.state === "exited") {
-					await rex.closeBlock({ server: inspector.block.server, session: entry.blockId }, entry.blockId);
+				return inspector ? [checkBlock(rex, inspector.block).then(({ state }) => ({ entry, block: inspector.block, state }), () => undefined)] : [];
+			}));
+			// An entry's binding can go once its block is closed, gone or Stale; not when Rex couldn't check or close it.
+			const done = await Promise.all(checked.map(async (inspector) => {
+				if (!inspector) return undefined;
+				const { entry, block, state } = inspector;
+				if (state === "alive" || state === "exited") {
+					try {
+						await rex.closeBlock({ server: block.server, session: entry.blockId }, entry.blockId);
+					} catch {
+						return undefined;
+					}
 				}
-				deleteBindingFor(entry.binding, entry.blockId);
-			})));
+				return entry;
+			}));
+			for (const entry of done) {
+				if (entry) deleteBindingFor(entry.binding, entry.blockId);
+			}
+		});
 		await withParentLock(parentBlockId, async (statePath) => rmSync(statePath, { force: true }));
 	};
 
