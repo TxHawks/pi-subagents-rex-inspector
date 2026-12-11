@@ -383,20 +383,26 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		}
 		const entries = entriesOf(readParentState(parentStatePath(parentBlockId)));
 		await targetQueue.runAll(entries.map((entry) => targetKey(targetOfBindingPath(entry.binding))), async () => {
-			const inspectors = entries.flatMap((entry) => {
+			const checked = await Promise.all(entries.flatMap((entry) => {
 				const inspector = inspectorOf(entry);
-				return inspector ? [{ entry, block: inspector.block }] : [];
-			});
-			const found = await Promise.all(inspectors.map(({ block }) => checkBlock(rex, block).catch(() => undefined)));
-			/** Whether each binding can go: its block is closed now, gone or Stale. Not when Rex couldn't check or close it. */
-			const bindingCanGo = await Promise.all(inspectors.map(({ entry, block }, index) => {
-				const state = found[index]?.state;
-				if (state !== "alive" && state !== "exited") return state !== undefined;
-				return rex.closeBlock({ server: block.server, session: entry.blockId }, entry.blockId).then(() => true, () => false);
+				return inspector ? [checkBlock(rex, inspector.block).then(({ state }) => ({ entry, block: inspector.block, state }), () => undefined)] : [];
 			}));
-			inspectors.forEach(({ entry }, index) => {
-				if (bindingCanGo[index]) deleteBindingFor(entry.binding, entry.blockId);
-			});
+			// An entry's binding can go once its block is closed, gone or Stale; not when Rex couldn't check or close it.
+			const done = await Promise.all(checked.map(async (inspector) => {
+				if (!inspector) return undefined;
+				const { entry, block, state } = inspector;
+				if (state === "alive" || state === "exited") {
+					try {
+						await rex.closeBlock({ server: block.server, session: entry.blockId }, entry.blockId);
+					} catch {
+						return undefined;
+					}
+				}
+				return entry;
+			}));
+			for (const entry of done) {
+				if (entry) deleteBindingFor(entry.binding, entry.blockId);
+			}
 		});
 		await withParentLock(parentBlockId, async (statePath) => rmSync(statePath, { force: true }));
 	};

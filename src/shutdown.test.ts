@@ -1,34 +1,11 @@
 import { expect, test } from "bun:test";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
-import type { CommandResult, Runner } from "./rex/client.ts";
-import { createFakeRex, type FakeRex } from "./test/fake-rex.ts";
+import { createFakeRex } from "./test/fake-rex.ts";
 import { bindingOf, CHILD_0, CHILD_1, createHarness, readJson, RUN, useTempRoots } from "./test/harness.ts";
 
 const tempRoot = useTempRoots();
 
 const CHILD_2 = "pi-inspector-run-0001-child-2";
-
-/**
- * The fake Rex, recording every call made once `hold()` is called: `process`, `close`, or the
- * call's verb or API method. Held calls wait, in the order made, until the test answers them.
- */
-function holdingRex(rex: FakeRex) {
-	const made: string[] = [];
-	const waiting: (() => void)[] = [];
-	let holding = false;
-	const runner: Runner = (binary, args) => {
-		if (!holding) return rex.runner(binary, args);
-		made.push(args.at(-1) === "process" ? "process" : args.includes("close") ? "close" : args.find((arg) => arg.startsWith("session.")) ?? args[3]!);
-		return new Promise<CommandResult>((resolve) => waiting.push(() => resolve(rex.runner(binary, args))));
-	};
-	return {
-		runner,
-		hold: () => { holding = true; },
-		made: () => [...made],
-		/** Answers the next `count` held calls, oldest first. */
-		answer: (count: number) => { for (const answer of waiting.splice(0, count)) answer(); },
-	};
-}
 
 test("quitting Pi closes its inspectors in the Bottom pane, waiting and in a tab, and leaves another Pi's", async () => {
 	const h = createHarness(tempRoot);
@@ -55,9 +32,7 @@ test("quitting Pi closes its inspectors in the Bottom pane, waiting and in a tab
 });
 
 test("quitting Pi checks its inspectors all at once, then closes them all at once, and keeps their files until all are closed", async () => {
-	const fakeRex = createFakeRex();
-	const rex = holdingRex(fakeRex);
-	const h = createHarness(tempRoot, { rex: fakeRex, runner: rex.runner });
+	const h = createHarness(tempRoot);
 	await h.startSession();
 	const [run, child0, child1] = [h.context(), h.context({ index: 0 }), h.context({ index: 1 })];
 	await h.plugin().open(run, h.launch(run), {});
@@ -65,48 +40,46 @@ test("quitting Pi checks its inspectors all at once, then closes them all at onc
 	await h.plugin().open(child0, h.launch(child0), {});
 	await h.plugin().open(child1, h.launch(child1), {});
 	const bindings = [run, child0, child1].map((context) => bindingOf(context.target.asyncDir, context.target.index));
-	rex.hold();
+	h.rex.hold();
 
 	const quitting = h.shutdownSession("quit");
 	await h.advance(0);
-	expect(rex.made()).toEqual(["process", "process", "process"]);
-	rex.answer(1);
+	expect(h.rex.heldCalls()).toEqual(["process", "process", "process"]);
+	h.rex.answer(1);
 	await h.advance(0);
-	expect(rex.made()).toEqual(["process", "process", "process"]);
-	rex.answer(2);
+	expect(h.rex.heldCalls()).toEqual(["process", "process", "process"]);
+	h.rex.answer(2);
 	await h.advance(0);
-	expect(rex.made()).toEqual(["process", "process", "process", "close", "close", "close"]);
-	rex.answer(2);
+	expect(h.rex.heldCalls()).toEqual(["process", "process", "process", "close", "close", "close"]);
+	h.rex.answer(2);
 	await h.advance(0);
 	for (const binding of bindings) expect(existsSync(binding)).toBe(true);
 	expect(existsSync(h.stateFile)).toBe(true);
 
-	rex.answer(1);
+	h.rex.answer(1);
 	await quitting;
-	expect(rex.made()).toHaveLength(6);
+	expect(h.rex.heldCalls()).toHaveLength(6);
 	for (const label of [RUN, CHILD_0, CHILD_1]) expect(() => h.rex.blockId(label)).toThrow();
 	for (const binding of bindings) expect(existsSync(binding)).toBe(false);
 	expect(existsSync(h.stateFile)).toBe(false);
 });
 
 test("quitting Pi keeps a binding that another Pi pointed at its own inspector while the close was in flight", async () => {
-	const fakeRex = createFakeRex();
-	const rex = holdingRex(fakeRex);
-	const h = createHarness(tempRoot, { rex: fakeRex, runner: rex.runner });
+	const h = createHarness(tempRoot);
 	await h.startSession();
 	const run = h.context();
 	await h.plugin().open(run, h.launch(run), {});
 	const binding = bindingOf(run.target.asyncDir);
 	const anotherBlock = "block:0190a0b1-0000-7000-8000-0000000000ff";
-	rex.hold();
+	h.rex.hold();
 
 	const quitting = h.shutdownSession("quit");
 	await h.advance(0);
-	rex.answer(1);
+	h.rex.answer(1);
 	await h.advance(0);
-	expect(rex.made()).toEqual(["process", "close"]);
+	expect(h.rex.heldCalls()).toEqual(["process", "close"]);
 	writeFileSync(binding, JSON.stringify({ ...readJson(binding), blockId: anotherBlock }));
-	rex.answer(1);
+	h.rex.answer(1);
 	await quitting;
 	expect(() => h.rex.blockId(RUN)).toThrow();
 	expect(readJson(binding).blockId).toBe(anotherBlock);
