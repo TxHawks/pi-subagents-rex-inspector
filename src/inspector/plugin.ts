@@ -103,6 +103,10 @@ export interface Inspector {
 	 * swap-back, deletes their bindings and then the state file. A Stale pane is left open,
 	 * and an inspector Rex can't check is left alone. Each inspector is addressed by its own
 	 * block, so this works after the Parent Pi's pane is gone.
+	 *
+	 * When Rex hangs up the Parent Pi's pane, it kills Pi about 0.9 s after SIGHUP, so this makes
+	 * only the Rex calls it must, each round at once: every `process` check, then every close.
+	 * Files go last, so a Pi killed sooner leaves every inspector it didn't close still bound.
 	 */
 	closeParentPiInspectors(env: NodeJS.ProcessEnv, parentBlockId: string): Promise<void>;
 	/**
@@ -377,16 +381,23 @@ export function createInspector(deps: InspectorDeps): Inspector {
 		} catch {
 			return; // Without rex there's nothing this Pi can close.
 		}
-		await Promise.allSettled(entriesOf(readParentState(parentStatePath(parentBlockId))).map((entry) =>
-			targetQueue.run(targetKey(targetOfBindingPath(entry.binding)), async () => {
+		const entries = entriesOf(readParentState(parentStatePath(parentBlockId)));
+		await targetQueue.runAll(entries.map((entry) => targetKey(targetOfBindingPath(entry.binding))), async () => {
+			const inspectors = entries.flatMap((entry) => {
 				const inspector = inspectorOf(entry);
-				if (!inspector) return;
-				const found = await checkBlock(rex, inspector.block);
-				if (found.state === "alive" || found.state === "exited") {
-					await rex.closeBlock({ server: inspector.block.server, session: entry.blockId }, entry.blockId);
-				}
-				deleteBindingFor(entry.binding, entry.blockId);
-			})));
+				return inspector ? [{ entry, block: inspector.block }] : [];
+			});
+			const found = await Promise.all(inspectors.map(({ block }) => checkBlock(rex, block).catch(() => undefined)));
+			/** Whether each binding can go: its block is closed now, gone or Stale. Not when Rex couldn't check or close it. */
+			const bindingCanGo = await Promise.all(inspectors.map(({ entry, block }, index) => {
+				const state = found[index]?.state;
+				if (state !== "alive" && state !== "exited") return state !== undefined;
+				return rex.closeBlock({ server: block.server, session: entry.blockId }, entry.blockId).then(() => true, () => false);
+			}));
+			inspectors.forEach(({ entry }, index) => {
+				if (bindingCanGo[index]) deleteBindingFor(entry.binding, entry.blockId);
+			});
+		});
 		await withParentLock(parentBlockId, async (statePath) => rmSync(statePath, { force: true }));
 	};
 
