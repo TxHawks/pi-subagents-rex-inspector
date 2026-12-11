@@ -58,15 +58,18 @@ test("a child inspector asked for with focus opens focused, with its own label a
 	});
 });
 
-test("an inspector whose launch allows neither steer nor stop opens read-only, with only status inside", async () => {
+test.each([
+	["allows stop opens with stop", true, "Opened Rex inspector", "stop, status"],
+	["allows neither steer nor stop opens read-only, with only status", false, "Opened read-only Rex inspector", "status"],
+])("a Child inspector whose launch doesn't allow steer offers no typed guidance; one that %s", async (_case, stop, opened, controls) => {
 	const h = createHarness(tempRoot);
 	await h.startSession();
 	const context = h.context({ index: 1 });
-	const result = await h.plugin().open(context, h.launch(context, { steer: false, stop: false }), {});
+	const result = await h.plugin().open(context, h.launch(context, { steer: false, stop }), {});
 
 	expect(text(result)).toBe(
-		`Opened read-only Rex inspector ${h.rex.blockId("pi-inspector-run-0001-child-1")} for async run run-0001 child 1 in the Bottom pane. `
-		+ "Closing it does not stop the run.\nControls inside the inspector: status.",
+		`${opened} ${h.rex.blockId("pi-inspector-run-0001-child-1")} for async run run-0001 child 1 in the Bottom pane. `
+		+ `Closing it does not stop the run.\nControls inside the inspector: ${controls}.`,
 	);
 });
 
