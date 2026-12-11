@@ -22,7 +22,7 @@ test.each([
 	expect(h.rex.floatingWindows()).toEqual([{ pane: RUN, minimized: true, bounds: WAITING_BOUNDS }]);
 	expect(h.rex.focused()).toBe(focused);
 	expect(text(result)).toBe(
-		`Opened read-only Rex inspector ${childBlock} for async run run-0001 child 0 in the Bottom pane. `
+		`Opened Rex inspector ${childBlock} for async run run-0001 child 0 in the Bottom pane. `
 		+ "Run inspector run-0001 is now waiting in a minimized Floating window. Closing it does not stop the run.\n"
 		+ "Controls inside the inspector: type guidance, steer <message>, stop, status.",
 	);

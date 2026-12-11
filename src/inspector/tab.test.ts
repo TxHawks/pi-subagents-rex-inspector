@@ -24,7 +24,7 @@ test("with Placement tab, an inspector opens in a background tab right after the
 	expect(h.rex.focused()).toBe("pi");
 	const child1Block = h.rex.blockId(CHILD_1);
 	expect(text(result)).toBe(
-		`Opened read-only Rex inspector ${child1Block} for async run run-0001 child 1 in background tab "scout · find callers". `
+		`Opened Rex inspector ${child1Block} for async run run-0001 child 1 in background tab "scout · find callers". `
 		+ "Closing it does not stop the run.\nControls inside the inspector: type guidance, steer <message>, stop, status.",
 	);
 	expect(readJson(h.stateFile)).toMatchObject({
@@ -51,7 +51,7 @@ test.each([
 
 	expect(h.rex.tabs()).toEqual([{ label: "pi", panes: "pi" }, { label: tabLabel, panes: blockLabel }]);
 	expect(h.rex.focused()).toBe(focus ? blockLabel : "pi");
-	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${h.rex.blockId(blockLabel)} for async run `);
+	expect(text(result)).toStartWith(`Opened Rex inspector ${h.rex.blockId(blockLabel)} for async run `);
 	expect(text(result).split("\n")[0]).toContain(` ${where}. Closing it does not stop the run.`);
 });
 
@@ -139,7 +139,7 @@ test("with Placement tab, an inspector that exited in the Bottom pane is replace
 	const result = await h.plugin().open(run, h.launch(run), {});
 	const freshBlock = h.rex.blockId(RUN);
 	expect(freshBlock).not.toBe(exitedBlock);
-	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
+	expect(text(result)).toStartWith(`Opened Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
 		+ "Replaced an inspector that had exited. ");
 	expect(h.rex.tabs()).toEqual([{ label: "pi", panes: { direction: "vertical", ratio: 0.6, before: "pi", after: RUN } }]);
 	expect(h.rex.floatingWindows()).toEqual([]);

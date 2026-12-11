@@ -85,9 +85,10 @@ const inspectorLayout = (ctx: InspectorContext, launch: InspectorLaunch): BlockL
 	} },
 });
 
+/** The controls the inspector runner accepts. Plain guidance is a steer, so it needs `allowSteer` too. */
 function controls(target: Target, launch: InspectorLaunch): string {
 	const names = [
-		...(target.index === undefined ? [] : ["type guidance"]),
+		...(target.index !== undefined && launch.allowSteer ? ["type guidance"] : []),
 		...(launch.allowSteer ? ["steer <message>"] : []),
 		...(launch.allowStop ? ["stop"] : []),
 		"status",
@@ -335,7 +336,9 @@ export function createInspector(deps: InspectorDeps): Inspector {
 				return { ...placed, inPlace };
 			});
 			const where = inPlace || tab === undefined ? "in the Bottom pane" : `in ${focus ? "" : "background "}tab "${tab}"`;
-			return result(`Opened read-only Rex inspector ${blockId} for ${targetName(target)} ${where}. `
+			// Without steer or stop, the runner only shows the run: nothing typed in it can change the run.
+			const readOnly = !launch.allowSteer && !launch.allowStop ? "read-only " : "";
+			return result(`Opened ${readOnly}Rex inspector ${blockId} for ${targetName(target)} ${where}. `
 				+ (nowWaiting ? `${inspectorName(nowWaiting)} is now waiting in a minimized Floating window. ` : "")
 				+ (exited ? "Replaced an inspector that had exited. " : "")
 				+ (found?.state === "stale" ? "The old pane no longer ran the inspector and was left open. " : "")

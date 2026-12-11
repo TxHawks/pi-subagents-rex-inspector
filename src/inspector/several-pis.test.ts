@@ -147,7 +147,7 @@ test("asking for another Pi's exited inspector closes it, swapping that Pi's pre
 
 	const result = await other.plugin().open(asked, other.launch(asked), {});
 	const freshBlock = readJson(bindingOf(run.target.asyncDir)).blockId;
-	expect(text(result)).toStartWith(`Opened read-only Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
+	expect(text(result)).toStartWith(`Opened Rex inspector ${freshBlock} for async run run-0001 in the Bottom pane. `
 		+ "Replaced an inspector that had exited. Closing it does not stop the run.\n");
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
 	expect(h.rex.floatingWindows()).toEqual([]);
