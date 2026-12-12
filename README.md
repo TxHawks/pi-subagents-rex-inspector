@@ -65,6 +65,12 @@ Inspectors can be opened in two ways:
 
 The `placement` setting decides where a new inspector opens, for Run inspectors and Child inspectors alike. It applies only to inspectors opened after it changes; existing ones stay where they are.
 
+Wherever it opens, an inspector's pane is labelled with its name followed by ` · pi-inspector`, such as `worker · sleep 1500 a · pi-inspector` or `run 450bc1a1 · pi-inspector`:
+
+- A Child inspector's name is `<agent> · <step label>`, falling back to `child` and `child <N>`.
+- A Run inspector's name is `run <first 8 characters of the run id>`.
+- Inspectors for runs with the same agent and step label share a name. Results give each one's full run id.
+
 ### The Bottom pane (`"bottom-pane"`, the default)
 
 - The first inspector opens in the **Bottom pane**, a single pane under your Pi's pane that takes `bottomPanePercent` (40%) of its height.
@@ -81,8 +87,8 @@ The `placement` setting decides where a new inspector opens, for Run inspectors 
 ### Tabs (`"tab"`)
 
 - Each new inspector opens in its own background tab. If you asked for focus, Rex is asked to focus the tab, but you stay on yours (see [Limitations](#limitations)).
-- The tab goes right after your Pi's tab and any inspector tabs already next to it.
-- A Child inspector's tab is labelled `<agent> · <step label>`, falling back to `child` and `child <N>`. A Run inspector's tab is labelled `run <first 8 characters of the run id>`.
+- The tab goes right after your Pi's tab and any inspector tabs already next to it: tabs holding a pane whose label contains `pi-inspector`.
+- The tab is labelled with the inspector's name, without ` · pi-inspector`.
 - Asking for an inspector in a tab, whether it opened there or you moved it there, asks Rex to focus it there if you asked for focus. It's never pulled into the Bottom pane.
 
 ## Closing
