@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FAKE_REX_SERVER } from "../test/fake-rex.ts";
-import { bindingOf, createHarness, PARENT_BLOCK, readJson, RUN, text, useTempRoots } from "../test/harness.ts";
+import { bindingOf, createHarness, PARENT_BLOCK, readJson, RUN, text, useTempRoots, writeStatus } from "../test/harness.ts";
+import type { InspectorContext } from "./types.ts";
 
 const tempRoot = useTempRoots();
 
@@ -71,6 +72,41 @@ test.each([
 		`${opened} ${h.rex.blockId("pi-inspector-run-0001-child-1")} for async run run-0001 child 1 in the Bottom pane. `
 		+ `Closing it does not stop the run.\nControls inside the inspector: ${controls}.`,
 	);
+});
+
+test.each([
+	["allows steer offers typed guidance, as plain text steers its one child", true, "type guidance, steer <message>, stop, status"],
+	["doesn't allow steer offers none", false, "stop, status"],
+])("a Run inspector for a single-agent run whose launch %s", async (_case, steer, controls) => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context();
+	writeStatus(context, { mode: "single", state: "running", steps: [{ status: "running" }] });
+	const result = await h.plugin().open(context, h.launch(context, { steer }), {});
+
+	expect(text(result)).toBe(
+		`Opened Rex inspector ${h.rex.blockId(RUN)} for async run run-0001 in the Bottom pane. `
+		+ `Closing it does not stop the run.\nControls inside the inspector: ${controls}.`,
+	);
+});
+
+test.each([
+	["of a run with several children", (context: InspectorContext) =>
+		writeStatus(context, { mode: "parallel", state: "running", steps: [{ status: "running" }, { status: "running" }] })],
+	["whose status.json has no mode", (context: InspectorContext) => writeStatus(context, { state: "running" })],
+	["whose status.json can't be parsed", (context: InspectorContext) =>
+		writeFileSync(join(context.target.asyncDir, "status.json"), "{\"mode\": \"single\"")],
+	["whose status.json is another run's", (context: InspectorContext) =>
+		writeStatus(context, { runId: "run-0002", mode: "single", state: "running" })],
+	["whose status.json is gone", (context: InspectorContext) => rmSync(join(context.target.asyncDir, "status.json"))],
+])("a Run inspector %s offers no typed guidance, even when its launch allows steer", async (_case, writeRunStatus) => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const context = h.context();
+	writeRunStatus(context);
+	const result = await h.plugin().open(context, h.launch(context), {});
+
+	expect(text(result)).toEndWith("\nControls inside the inspector: steer <message>, stop, status.");
 });
 
 test.each([

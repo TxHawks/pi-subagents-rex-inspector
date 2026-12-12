@@ -31,6 +31,11 @@ export const bindingOf = (asyncDir: string, index?: number) =>
 
 export const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
+/** pi-subagents rewrites the run's `status.json`. It names the context's run unless `status` gives another `runId`. */
+export function writeStatus(context: InspectorContext, status: Record<string, unknown>) {
+	writeFileSync(join(context.target.asyncDir, "status.json"), JSON.stringify({ runId: context.target.runId, ...status }));
+}
+
 /**
  * Call once at the top level of a test file. Returns a function that makes a fresh
  * temp directory per test, all removed after the file's tests finish.

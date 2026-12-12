@@ -1,15 +1,8 @@
 import { expect, test } from "bun:test";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import type { InspectorContext } from "./types.ts";
-import { bindingOf, createHarness, PARENT_BLOCK, RUN, useTempRoots } from "../test/harness.ts";
+import { existsSync, rmSync } from "node:fs";
+import { bindingOf, createHarness, PARENT_BLOCK, RUN, useTempRoots, writeStatus } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
-
-/** pi-subagents rewrites the run's `status.json`. */
-function writeStatus(context: InspectorContext, status: Record<string, unknown>) {
-	writeFileSync(join(context.target.asyncDir, "status.json"), JSON.stringify({ runId: context.target.runId, ...status }));
-}
 
 test("an inspector closes 60 s after its run is Finished", async () => {
 	const h = createHarness(tempRoot);
