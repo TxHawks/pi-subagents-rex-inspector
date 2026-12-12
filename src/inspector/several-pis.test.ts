@@ -83,7 +83,7 @@ test("closing an inspector in another Pi's Bottom pane swaps that Pi's previous 
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");
 });
 
-test("asking for another Pi's Waiting inspector leaves it there, focusing it only when asked", async () => {
+test("asking for another Pi's Waiting inspector leaves it there, asking Rex to focus it in that Pi's tab only when asked", async () => {
 	const h = createHarness(tempRoot);
 	await h.startSession();
 	const run = h.context();
@@ -103,7 +103,8 @@ test("asking for another Pi's Waiting inspector leaves it there, focusing it onl
 
 	await other.advance(5_000);
 	const focused = await other.plugin().open(asked, other.launch(asked), { focus: true });
-	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in another Pi's Floating window; focused it; it stays there.`);
+	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in another Pi's Floating window; `
+		+ `asked Rex to focus it in tab "pi" (the Rex app may stay on the current tab); it stays there.`);
 	expect(h.rex.focused()).toBe(RUN);
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({
 		lastRequestedAt: "2026-12-07T12:00:10.000Z",
@@ -115,7 +116,7 @@ test("asking for another Pi's Waiting inspector leaves it there, focusing it onl
 	expect(readJson(h.stateFile)).toMatchObject({ bottom: { blockId: h.rex.blockId(CHILD_0) }, waiting: [{ blockId: runBlock }] });
 });
 
-test("asking for an Orphan's inspector focuses it where it is, in another Pi's tab, and it stays there", async () => {
+test("asking for an Orphan's inspector asks Rex to focus it where it is, in another Pi's tab, and it stays there", async () => {
 	const h = createHarness(tempRoot);
 	await h.startSession();
 	const run = h.context();
@@ -127,7 +128,8 @@ test("asking for an Orphan's inspector focuses it where it is, in another Pi's t
 	const asked = other.context();
 
 	const focused = await other.plugin().open(asked, other.launch(asked), { focus: true });
-	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in another Pi's tab "pi"; focused it; it stays there.`);
+	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in another Pi's tab "pi"; `
+		+ `asked Rex to focus it in tab "pi" (the Rex app may stay on the current tab); it stays there.`);
 	expect(other.rex.focused()).toBe(RUN);
 	expect(readJson(bindingOf(run.target.asyncDir))).toMatchObject({ blockId: runBlock, parentBlockId: h.env.REX_BLOCK });
 	expect(other.rex.parentTab(other.env.REX_BLOCK)).toBe("pi 2");

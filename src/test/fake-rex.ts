@@ -327,7 +327,10 @@ export function createFakeRex() {
 		tabs(): { label: string; panes: PaneView }[] {
 			return windows.map((window) => ({ label: window.label, panes: describe(window.layers[0]!.layout) }));
 		},
-		/** The label of the block that receives typing: the active tab's focused block. */
+		/**
+		 * The label of the block that receives typing, as Rex's server sees it: the active tab's focused
+		 * block. The Rex app doesn't follow focus to another tab, so the user may still see their own.
+		 */
 		focused(): string | undefined {
 			const window = windows.find((candidate) => candidate.id === activeWindow);
 			return window ? blocks.get(window.focused)?.label : undefined;

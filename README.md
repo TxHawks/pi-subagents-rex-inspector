@@ -34,7 +34,7 @@ Prefer tabs? Set `placement` to `"tab"` and each inspector opens in its own tab 
 
 Inspectors can be opened in two ways:
 
-- **From an `/subagents-fleet` panel:** select a background run or one of its children and press `Enter` or `H`, which will open and focus the inspector.
+- **From an `/subagents-fleet` panel:** select a background run or one of its children and press `Enter` or `H`, which will open and focus the inspector, though not in another tab (see [Limitations](#limitations)).
 - **From the `subagent` tool:** an agent can call `inspector.open`:
 
   ```js
@@ -57,7 +57,7 @@ Inspectors can be opened in two ways:
 ### Control by multiple Pi instances
 
 - **Any Pi can report on or close any inspector,** including one another Pi opened, through `inspector.status` and `inspector.close`, also from a Pi outside Rex.
-- **Asking for another Pi's inspector** leaves it where it is: in that Pi's Bottom pane, Waiting or in a tab. With focus requested, it's focused there. Results say `another Pi's` for its spots, and name the Rex session or server when it's not yours.
+- **Asking for another Pi's inspector** leaves it where it is: in that Pi's Bottom pane, Waiting or in a tab. With focus requested, Rex is asked to focus it there, which doesn't bring you to another tab (see [Limitations](#limitations)). Results say `another Pi's` for its spots, and name the Rex session or server when it's not yours.
 - **Closing another Pi's Bottom pane inspector** swaps that Pi's previous inspector back.
 - **If another Pi's inspector has exited, was closed, or no longer runs,** asking for it opens a fresh one under your own Placement.
 
@@ -70,7 +70,7 @@ The `placement` setting decides where a new inspector opens, for Run inspectors 
 - The first inspector opens in the **Bottom pane**, a single pane under your Pi's pane that takes `bottomPanePercent` (40%) of its height.
 - **Autobalance splits.** With the Rex app's _autobalance splits_ setting on, the app resizes every new split to 50%, so the Bottom pane ignores `bottomPanePercent`. Turn that setting off to get the height you set.
 - Each later inspector swaps into the Bottom pane, so your Pi's pane never resizes.
-- Asking for an inspector that's already open focuses it where it is if you asked for focus, and otherwise leaves it alone. One you moved elsewhere, for example with Rex's _Move Pane to New Tab_, is never pulled back.
+- Asking for an inspector that's already open focuses it where it is if you asked for focus, and otherwise leaves it alone. For one in another tab, Rex is only asked to focus it (see [Limitations](#limitations)). One you moved elsewhere, for example with Rex's _Move Pane to New Tab_, is never pulled back.
 
 ### Waiting inspectors
 
@@ -80,10 +80,10 @@ The `placement` setting decides where a new inspector opens, for Run inspectors 
 
 ### Tabs (`"tab"`)
 
-- Each new inspector opens in its own background tab, or a focused one if you asked for focus.
+- Each new inspector opens in its own background tab. If you asked for focus, Rex is asked to focus the tab, but you stay on yours (see [Limitations](#limitations)).
 - The tab goes right after your Pi's tab and any inspector tabs already next to it.
 - A Child inspector's tab is labelled `<agent> · <step label>`, falling back to `child` and `child <N>`. A Run inspector's tab is labelled `run <first 8 characters of the run id>`.
-- Asking for an inspector in a tab, whether it opened there or you moved it there, focuses it there if you asked for focus. It's never pulled into the Bottom pane.
+- Asking for an inspector in a tab, whether it opened there or you moved it there, asks Rex to focus it there if you asked for focus. It's never pulled into the Bottom pane.
 
 ## Closing
 
@@ -130,6 +130,7 @@ Put the options under `piSubagentsRexInspector` in your user `settings.json` or 
 
 - **tmux and Herdr inside Rex win.** pi-subagents tries its built-in inspector plugins first, so a Pi running in tmux (`TMUX` set) or in a Herdr pane (`HERDR_ENV=1` with `HERDR_PANE_ID`) inside a Rex pane opens inspectors through tmux or Herdr, not Rex.
 - **No extra Fleet keys.** Fleet binds only Enter and `H`, and extensions can't add keys, so there's no Fleet key to close one inspector, close them all, or open or move one to a tab. Use `inspector.close`, the `placement` setting, or Rex itself.
+- **No focus in another tab.** Rex's app doesn't follow focus changes to another tab or session, so Fleet Enter and `focus: true` can't bring you to an inspector there. Switch to its tab yourself. The plugin still asks Rex to focus it, and the result says `asked Rex to focus it in tab "<label>" (the Rex app may stay on the current tab)`.
 - **No status display.** The plugin adds no run status, such as a count of runs or agent names, to Rex. Rex already shows the status pi-subagents reports, but per tab, not per run.
 
 ## Development

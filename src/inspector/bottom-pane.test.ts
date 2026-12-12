@@ -162,6 +162,20 @@ test("an inspector moved from the Bottom pane to a tab is tracked as another ins
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 });
 });
 
+test("asking with focus for an inspector moved to another Rex session asks Rex to focus it there", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const run = h.context();
+	await h.plugin().open(run, h.launch(run), {});
+	const runBlock = h.rex.blockId(RUN);
+	h.rex.moveToAnotherSession(runBlock);
+
+	const focused = await h.plugin().open(run, h.launch(run), { focus: true });
+	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in tab "Window 0190a0b1" in Rex session "fake 2"; `
+		+ `asked Rex to focus it in tab "Window 0190a0b1" (the Rex app may stay on the current tab).`);
+	expect(h.rex.focused()).toBe(RUN);
+});
+
 test("an inspector moved to another Rex session stays this Pi's, and closing it leaves the Bottom pane and Waiting inspectors alone", async () => {
 	const h = createHarness(tempRoot);
 	await h.startSession();

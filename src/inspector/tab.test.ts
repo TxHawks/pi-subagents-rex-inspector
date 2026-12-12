@@ -40,7 +40,7 @@ test.each([
 	["a Run inspector, labelled by its run id's first 8 characters", { runId: "20261207-a1b2c3" }, false,
 		"pi-inspector-20261207-a1b2c3", "run 20261207", "in background tab \"run 20261207\""],
 	["a Child inspector with no step, asked for with focus", { index: 2 }, true,
-		"pi-inspector-run-0001-child-2", "child · child 2", "in tab \"child · child 2\""],
+		"pi-inspector-run-0001-child-2", "child · child 2", "and asked Rex to focus it in tab \"child · child 2\" (the Rex app may stay on the current tab)"],
 	["a Child inspector whose step has no label", { index: 0, steps: [{ agent: "reviewer" }] }, false,
 		CHILD_0, "reviewer · child 0", "in background tab \"reviewer · child 0\""],
 ])("a tab's label and the open result name the inspector: %s", async (_case, target, focus, blockLabel, tabLabel, where) => {
@@ -55,7 +55,7 @@ test.each([
 	expect(text(result).split("\n")[0]).toContain(` ${where}. Closing it does not stop the run.`);
 });
 
-test("asking again for an inspector in its tab focuses it there only if asked, and never pulls it into the Bottom pane", async () => {
+test("asking again for an inspector in its tab asks Rex to focus it there only if asked, and never pulls it into the Bottom pane", async () => {
 	const before = createHarness(tempRoot, { settings: TAB });
 	await before.startSession();
 	const run = before.context();
@@ -72,7 +72,8 @@ test("asking again for an inspector in its tab focuses it there only if asked, a
 	expect(text(asked)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in tab "run run-0001".`);
 	expect(h.rex.focused()).toBe("pi");
 	const focused = await h.plugin().open(run, h.launch(run), { focus: true });
-	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in tab "run run-0001"; focused it.`);
+	expect(text(focused)).toBe(`Rex inspector ${runBlock} for async run run-0001 is already open, in tab "run run-0001"; `
+		+ `asked Rex to focus it in tab "run run-0001" (the Rex app may stay on the current tab).`);
 	expect(h.rex.focused()).toBe("pi-inspector-run-0001");
 	expect(h.rex.tabs()).toEqual([
 		{ label: "pi", panes: { direction: "vertical", ratio: 0.6, before: "pi", after: CHILD_0 } },
