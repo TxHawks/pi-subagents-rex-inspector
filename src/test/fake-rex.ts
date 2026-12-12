@@ -386,9 +386,12 @@ export function createFakeRex() {
 		restartWithShell(blockId: string) {
 			blocks.get(existing(blockId))!.pid = 4000 + ++nextId;
 		},
-		/** The user opens a tab of their own, in the background, at the end. Its block runs a shell. */
-		openTab(label: string) {
-			const block = newBlock({ block: { label: "shell", options: {} } });
+		/**
+		 * A tab opens in the background, at the end: by default the user's own, whose block runs a shell,
+		 * or one holding a block labelled `blockLabel`, such as an inspector an earlier build opened.
+		 */
+		openTab(label: string, blockLabel = "shell") {
+			const block = newBlock({ block: { label: blockLabel, options: {} } });
 			windows.push({ id: id("window"), session: SESSION, label, layers: [tiledLayer({ block_id: block.id })], focused: block.id });
 			revision++;
 		},

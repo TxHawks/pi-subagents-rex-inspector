@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
-import { bindingOf, createHarness, PARENT_BLOCK, RUN, useTempRoots, writeStatus } from "../test/harness.ts";
+import { bindingOf, CHILD_0, createHarness, PARENT_BLOCK, RUN, useTempRoots, writeStatus } from "../test/harness.ts";
 
 const tempRoot = useTempRoots();
 
@@ -38,15 +38,15 @@ test("an inspector whose run directory was deleted closes 60 s after the closer 
 	const [first, second] = [h.context(), h.context({ runId: "run-0002" })];
 	await h.plugin().open(first, h.launch(first), {});
 	await h.plugin().open(second, h.launch(second), {});
-	h.rex.restartWithShell(h.rex.blockId("pi-inspector-run-0002"));
+	h.rex.restartWithShell(h.rex.blockId("run run-0002 · pi-inspector"));
 	for (const run of [first, second]) rmSync(run.target.asyncDir, { recursive: true });
 
 	// The first check, 2 s on, notices.
 	await h.advance(61_000);
-	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0002" });
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "run run-0002 · pi-inspector" });
 	expect(h.rex.floatingWindows()).toMatchObject([{ pane: RUN, minimized: true }]);
 	await h.advance(1_000);
-	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0002" });
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "run run-0002 · pi-inspector" });
 	expect(h.rex.floatingWindows()).toEqual([]);
 	expect(existsSync(h.stateFile)).toBe(false);
 });
@@ -81,7 +81,7 @@ test("a Pi's closer closes only its own inspectors and leaves another Pi's", asy
 
 	await h.advance(61_000);
 	expect(h.rex.parentTab()).toBe("pi");
-	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: "pi-inspector-run-0002" });
+	expect(other.rex.parentTab(other.env.REX_BLOCK)).toEqual({ direction: "vertical", ratio: 0.6, before: "pi 2", after: "run run-0002 · pi-inspector" });
 	expect(other.plugin().owns(otherRun)).toBe(true);
 });
 
@@ -178,7 +178,7 @@ test("an inspector the user left with Ctrl-C closes at once, even with lingerSec
 	await h.plugin().open(run, h.launch(run), {});
 	await h.plugin().open(child, h.launch(child), { focus: true });
 
-	h.rex.exitRunner(h.rex.blockId(`${RUN}-child-0`), -1, "signal: interrupt");
+	h.rex.exitRunner(h.rex.blockId(CHILD_0), -1, "signal: interrupt");
 	await h.advance(2_000);
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
 	expect(h.rex.floatingWindows()).toEqual([]);
@@ -211,12 +211,12 @@ test("a Waiting inspector the user restored by hand stays in its Floating window
 	writeStatus(run, { state: "running", steps: [{ status: "complete", endedAt: h.now() }] });
 
 	await h.advance(30_000);
-	h.rex.focusBlock(h.rex.blockId(`${RUN}-child-0`));
+	h.rex.focusBlock(h.rex.blockId(CHILD_0));
 	await h.advance(10_000);
 	h.rex.focusBlock(PARENT_BLOCK);
 	await h.advance(19_000);
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
-	expect(h.rex.floatingWindows()).toEqual([{ pane: `${RUN}-child-0`, minimized: false, bounds: [0.55, 0.5, 0.42, 0.45] }]);
+	expect(h.rex.floatingWindows()).toEqual([{ pane: CHILD_0, minimized: false, bounds: [0.55, 0.5, 0.42, 0.45] }]);
 	await h.advance(2_000);
 	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: RUN });
 	expect(h.rex.floatingWindows()).toEqual([]);

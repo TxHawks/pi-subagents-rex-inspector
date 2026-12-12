@@ -6,6 +6,18 @@ const tempRoot = useTempRoots();
 
 const WAITING_BOUNDS = [0.55, 0.5, 0.42, 0.45];
 
+test("an inspector's pane is labelled with its readable name and ` · pi-inspector`, in the Bottom pane and Waiting", async () => {
+	const h = createHarness(tempRoot);
+	await h.startSession();
+	const child = h.context({ runId: "894bdf08-305c-4c6b-b74a-e4d450309185", index: 0, steps: [{ agent: "worker", label: "sleep 1500 a" }] });
+	const run = h.context({ runId: "450bc1a1-6ced-4fbc-910f-11651f3bb8f0" });
+	await h.plugin().open(child, h.launch(child), {});
+	await h.plugin().open(run, h.launch(run), {});
+
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "run 450bc1a1 · pi-inspector" });
+	expect(h.rex.floatingWindows()).toEqual([{ pane: "worker · sleep 1500 a · pi-inspector", minimized: true, bounds: WAITING_BOUNDS }]);
+});
+
 test.each([
 	["without focus, focus stays on Pi", false, "pi"],
 	["with focus, focus goes to the new inspector", true, CHILD_0],

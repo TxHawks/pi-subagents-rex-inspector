@@ -13,8 +13,9 @@ import {
 import { type BottomPaneSpot, closeInspectorBlock, type InspectorOpening, openInBottomPane, replaceInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
 import { type Closer, startCloser } from "./closer.ts";
 import { checkParentState, entriesOf, inspectorOf, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
+import { blockLabel, readableName } from "./labels.ts";
 import type { InspectorSettings } from "./settings.ts";
-import { INSPECTOR_BLOCK_LABEL_PREFIX, openInTab, tabLabel } from "./tab.ts";
+import { openInTab } from "./tab.ts";
 import type { InspectorContext, InspectorLaunch, InspectorParams, InspectorPlugin, InspectorResult } from "./types.ts";
 
 export interface InspectorDeps {
@@ -70,9 +71,6 @@ function targetKey(target: Pick<Target, "asyncDir" | "index">): string {
 	}
 	return `${asyncDir}#${target.index ?? "run"}`;
 }
-
-const blockLabel = (target: Target) =>
-	`${INSPECTOR_BLOCK_LABEL_PREFIX}${target.runId}${target.index === undefined ? "" : `-child-${target.index}`}`;
 
 /**
  * The block layout every inspector opens with: pi-subagents' inspector runner, kept open after it
@@ -336,7 +334,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
 			}
 
 			const address = { session: parent };
-			const tab = deps.settings().placement === "tab" ? tabLabel(target) : undefined;
+			const tab = deps.settings().placement === "tab" ? readableName(target) : undefined;
 			const { blockId, nowWaiting, inPlace } = await changeParentState(parent, rex, address, async (state, spot) => {
 				const opening: InspectorOpening = { binding: path, layout: inspectorLayout(ctx, launch), focus };
 				// An exited inspector in this Pi's Bottom pane is replaced there, whatever the Placement.

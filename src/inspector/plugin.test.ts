@@ -47,7 +47,7 @@ test("a child inspector asked for with focus opens focused, with its own label a
 	const context = h.context({ index: 2 });
 	const result = await h.plugin().open(context, h.launch(context), { focus: true });
 
-	const label = "pi-inspector-run-0001-child-2";
+	const label = "child · child 2 · pi-inspector";
 	expect(h.rex.focused()).toBe(label);
 	expect(text(result)).toBe(
 		`Opened Rex inspector ${h.rex.blockId(label)} for async run run-0001 child 2 in the Bottom pane. `
@@ -69,7 +69,7 @@ test.each([
 	const result = await h.plugin().open(context, h.launch(context, { steer: false, stop }), {});
 
 	expect(text(result)).toBe(
-		`${opened} ${h.rex.blockId("pi-inspector-run-0001-child-1")} for async run run-0001 child 1 in the Bottom pane. `
+		`${opened} ${h.rex.blockId("child · child 1 · pi-inspector")} for async run run-0001 child 1 in the Bottom pane. `
 		+ `Closing it does not stop the run.\nControls inside the inspector: ${controls}.`,
 	);
 });

@@ -5,7 +5,7 @@ import { bindingOf, CHILD_0, CHILD_1, createHarness, readJson, RUN, useTempRoots
 
 const tempRoot = useTempRoots();
 
-const CHILD_2 = "pi-inspector-run-0001-child-2";
+const CHILD_2 = "child · child 2 · pi-inspector";
 
 test("quitting Pi closes its inspectors in the Bottom pane, waiting and in a tab, and leaves another Pi's", async () => {
 	const h = createHarness(tempRoot);
@@ -107,11 +107,11 @@ test("quitting Pi closes an inspector whose run directory was deleted, unless Re
 	const [first, second] = [h.context(), h.context({ runId: "run-0002" })];
 	await h.plugin().open(first, h.launch(first), {});
 	await h.plugin().open(second, h.launch(second), {});
-	h.rex.restartWithShell(h.rex.blockId("pi-inspector-run-0002"));
+	h.rex.restartWithShell(h.rex.blockId("run run-0002 · pi-inspector"));
 	for (const run of [first, second]) rmSync(run.target.asyncDir, { recursive: true });
 
 	await h.shutdownSession("quit");
-	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "pi-inspector-run-0002" });
+	expect(h.rex.parentTab()).toEqual({ direction: "vertical", ratio: 0.6, before: "pi", after: "run run-0002 · pi-inspector" });
 	expect(h.rex.floatingWindows()).toEqual([]);
 	expect(existsSync(h.stateFile)).toBe(false);
 });

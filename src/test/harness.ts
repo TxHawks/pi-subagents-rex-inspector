@@ -20,10 +20,10 @@ import { createFakeRex, type FakeRex, PARENT_BLOCK } from "./fake-rex.ts";
 
 export { PARENT_BLOCK } from "./fake-rex.ts";
 
-/** The block labels of run-0001's Run inspector and of its children 0 and 1's Child inspectors. */
-export const RUN = "pi-inspector-run-0001";
-export const CHILD_0 = "pi-inspector-run-0001-child-0";
-export const CHILD_1 = "pi-inspector-run-0001-child-1";
+/** The block labels of run-0001's Run inspector and of its children 0 and 1's Child inspectors, for a context with no steps. */
+export const RUN = "run run-0001 · pi-inspector";
+export const CHILD_0 = "child · child 0 · pi-inspector";
+export const CHILD_1 = "child · child 1 · pi-inspector";
 
 /** The Inspector binding file of a run, or of its child `index`. */
 export const bindingOf = (asyncDir: string, index?: number) =>

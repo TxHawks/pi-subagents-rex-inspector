@@ -3,23 +3,11 @@
 // inspector tabs next to the Parent Pi's are recognised by their blocks' labels.
 import type { ViewWindow } from "../rex/view.ts";
 import { type BottomPaneSpot, type InspectorOpening, parentWindow } from "./bottom-pane.ts";
+import { isInspectorBlockLabel } from "./labels.ts";
 import type { ParentState } from "./parent-state.ts";
-import type { InspectorContext } from "./types.ts";
-
-/** Every inspector block's label starts with this. */
-export const INSPECTOR_BLOCK_LABEL_PREFIX = "pi-inspector-";
-
-/** `<agent> · <label>` of a Child inspector's step, falling back to `child` and `child <N>`; `run <runId's first 8>` for a Run inspector. */
-export function tabLabel(target: InspectorContext["target"]): string {
-	if (target.index === undefined) return `run ${target.runId.slice(0, 8)}`;
-	const step = target.status.steps?.[target.index] as { agent?: unknown; label?: unknown } | undefined;
-	const agent = typeof step?.agent === "string" && step.agent ? step.agent : "child";
-	const label = typeof step?.label === "string" && step.label ? step.label : `child ${target.index}`;
-	return `${agent} · ${label}`;
-}
 
 const holdsInspector = (window: ViewWindow) => window.layers.some((layer) =>
-	layer.blocks.some((block) => block.label?.startsWith(INSPECTOR_BLOCK_LABEL_PREFIX)));
+	layer.blocks.some((block) => isInspectorBlockLabel(block.label)));
 
 /**
  * Opens a new inspector block in a tab labelled `label`, then moves that tab right after the
