@@ -12,8 +12,8 @@ import {
 } from "./binding.ts";
 import { type BottomPaneSpot, closeInspectorBlock, type InspectorOpening, openInBottomPane, replaceInBottomPane, swapBackIntoBottomPane } from "./bottom-pane.ts";
 import { type Closer, startCloser } from "./closer.ts";
-import { checkParentState, entriesOf, inspectorOf, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
 import { blockLabel, readableName } from "./labels.ts";
+import { checkParentState, entriesOf, inspectorOf, type ParentState, readParentState, type StateEntry, stateFilePath, stateLockPath, withoutBlock, writeParentState } from "./parent-state.ts";
 import type { InspectorSettings } from "./settings.ts";
 import { openInTab } from "./tab.ts";
 import type { InspectorContext, InspectorLaunch, InspectorParams, InspectorPlugin, InspectorResult } from "./types.ts";
