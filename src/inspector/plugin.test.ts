@@ -80,7 +80,7 @@ test.each([
 ])("a Run inspector for a single-agent run whose launch %s", async (_case, steer, controls) => {
 	const h = createHarness(tempRoot);
 	await h.startSession();
-	const context = h.context({ steps: [{ status: "running" }] });
+	const context = h.context();
 	writeStatus(context, { mode: "single", state: "running", steps: [{ status: "running" }] });
 	const result = await h.plugin().open(context, h.launch(context, { steer }), {});
 
