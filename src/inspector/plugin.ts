@@ -1,4 +1,5 @@
-import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import type { Clock } from "../clock.ts";
 import { createKeyedQueue } from "../keyed-queue.ts";
 import { acquireLock } from "../lock-directory.ts";
@@ -94,10 +95,27 @@ const tabName = (window: ViewWindow) => window.label || `Window ${window.window_
  */
 const askedRexToFocus = (tab: string) => `asked Rex to focus it in tab "${tab}" (the Rex app may stay on the current tab)`;
 
-/** The controls the inspector runner accepts. Plain guidance is a steer, so it needs `allowSteer` too. */
+/**
+ * Whether the run's `status.json` says it's single-agent, as `ctx.target.status` doesn't carry
+ * its `mode`. One that can't be read, has no `mode` or is another run's doesn't.
+ */
+function isSingleAgentRun(target: Target): boolean {
+	try {
+		const status = JSON.parse(readFileSync(join(target.asyncDir, "status.json"), "utf8"));
+		return status?.runId === target.runId && status.mode === "single";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The controls the inspector runner accepts. Plain guidance is a steer, so it needs `allowSteer`
+ * too, and it steers one child: a Child inspector's, or a single-agent run's only one.
+ */
 function controls(target: Target, launch: InspectorLaunch): string {
+	const plainGuidance = launch.allowSteer && (target.index !== undefined || isSingleAgentRun(target));
 	const names = [
-		...(target.index !== undefined && launch.allowSteer ? ["type guidance"] : []),
+		...(plainGuidance ? ["type guidance"] : []),
 		...(launch.allowSteer ? ["steer <message>"] : []),
 		...(launch.allowStop ? ["stop"] : []),
 		"status",
